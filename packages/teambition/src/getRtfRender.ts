@@ -5,6 +5,21 @@ import type { TbRtfRenderEntry } from './types'
 export const DEFECT_REASON_CFID = '6752956d1e0a93ec36f426b1'
 
 /**
+ * 批量获取任务的富文本字段内容（渲染为 html + 含预签名图片 URL 的 rtfValueToken）。
+ * @param rtfFields 富文本字段标识列表，每项格式为 `${taskId}:note` 或 `${taskId}:cf:${cfId}`
+ * @returns result 条目列表；空入参直接返回空数组
+ */
+export const getRtfRenders = async (rtfFields: string[]): Promise<TbRtfRenderEntry[]> => {
+  const fields = rtfFields.map((s) => s.trim()).filter(Boolean)
+  if (fields.length === 0) return []
+
+  const data = await request<{ result?: TbRtfRenderEntry[] }>(
+    `/v3/task/rtf/render?rtfFields=${encodeURIComponent(fields.join(','))}`,
+  )
+  return Array.isArray(data?.result) ? data.result : []
+}
+
+/**
  * 获取任务的富文本字段内容（渲染为 html）。
  * rtfField 为 taskId 之后的部分：自定义字段为 `cf:<cfId>`，任务描述为 `note`。
  * @param taskId 任务长 id
@@ -19,10 +34,8 @@ export const getRtfRender = async (
     throw new Error('taskId 和 rtfField 不能为空')
   }
 
-  const data = await request<{ result?: TbRtfRenderEntry[] }>(
-    `/v3/task/rtf/render?rtfFields=${taskId}:${rtfField}`,
-  )
-  return data?.result?.[0] ?? null
+  const list = await getRtfRenders([`${taskId}:${rtfField}`])
+  return list[0] ?? null
 }
 
 /**

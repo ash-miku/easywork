@@ -57,12 +57,16 @@ export function registerGitlabTools(server: McpServer): void {
   server.registerTool(
     'gl_get_mr',
     {
-      description: `按 iid 查询当前 GitLab 项目的 Merge Request 详情（状态、分支、评审人、web_url 等）。${LOGIN_HINT}`,
+      description: `按 iid 查询当前 GitLab 项目的 Merge Request 详情（状态、分支、描述、web_url 等；默认拉取描述中的内嵌图片作为原生 MCP 图片块返回）。${LOGIN_HINT}`,
       inputSchema: {
         mrIid: z.number().describe('MR 的 iid（项目内编号，非全局 id）'),
+        includeImages: z
+          .boolean()
+          .optional()
+          .describe('是否拉取 MR 描述中的内嵌图片并以多模态图片块返回（默认 true）'),
       },
     },
-    async ({ mrIid }) => call(() => getGitlabMrInfo({ mrIid })),
+    async ({ mrIid, includeImages }) => call(() => getGitlabMrInfo({ mrIid, includeImages })),
   )
 
   server.registerTool(
@@ -80,16 +84,21 @@ export function registerGitlabTools(server: McpServer): void {
   server.registerTool(
     'gl_mr_threads',
     {
-      description: `拉取指定 MR 的评审讨论 threads（已过滤系统消息，默认只返回未 resolved 的）。处理 MR 评审意见时先用本工具拉取，再逐条用 gl_reply_thread 回复。${LOGIN_HINT}`,
+      description: `拉取指定 MR 的评审讨论 threads（已过滤系统消息，默认只返回未 resolved 的，并默认拉取评审评论里的截图以原生 MCP 图片块返回）。处理 MR 评审意见时先用本工具拉取，再逐条用 gl_reply_thread 回复。${LOGIN_HINT}`,
       inputSchema: {
         mrIid: z.number().describe('MR 的 iid'),
         includeResolved: z
           .boolean()
           .optional()
           .describe('是否包含已 resolved 的讨论（默认 false）'),
+        includeImages: z
+          .boolean()
+          .optional()
+          .describe('是否拉取讨论评论中的内嵌图片并以多模态图片块返回（默认 true）'),
       },
     },
-    async ({ mrIid, includeResolved }) => call(() => getMrThreads({ mrIid, includeResolved })),
+    async ({ mrIid, includeResolved, includeImages }) =>
+      call(() => getMrThreads({ mrIid, includeResolved, includeImages })),
   )
 
   server.registerTool(

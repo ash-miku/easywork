@@ -11,4 +11,6 @@ export interface MergeRequestInfo {
   title: string
   target_branch: string
   source_branch: string
+  description?: string
+  web_url?: string
 }

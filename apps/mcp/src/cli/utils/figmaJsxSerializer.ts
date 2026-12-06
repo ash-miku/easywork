@@ -103,6 +103,7 @@ function serialize(
     imports: Map<string, Set<string>>
     unresolved: UnresolvedNode[]
     textComponent?: TextComponentConfig
+    imageUrls?: Record<string, string>
   },
 ): string | null {
   // 黑盒节点
@@ -152,6 +153,17 @@ function serialize(
     case 'ELLIPSE': {
       const styleParts: string[] = []
       if (node.layout) styleParts.push(`width: ${node.layout.w}`, `height: ${node.layout.h}`)
+      if (node.imageRef) {
+        if (node.style?.radius) styleParts.push(`borderRadius: ${node.style.radius}`)
+        styleParts.push("objectFit: 'cover'")
+        const src = ctx.imageUrls?.[node.imageRef]
+        const alt = (node.name ?? '').replace(/"/g, '&quot;')
+        const style = `{{ ${styleParts.join(', ')} }}`
+        if (src) {
+          return `<img src="${src.replace(/"/g, '&quot;')}" alt="${alt}" style=${style} />`
+        }
+        return `<img data-figma-image-ref="${node.imageRef}" alt="${alt}" style=${style} />`
+      }
       if (node.style?.bg) styleParts.push(`background: '${node.style.bg}'`)
       if (node.style?.radius) styleParts.push(`borderRadius: ${node.style.radius}`)
       const style = `{{ ${styleParts.join(', ')} }}`
@@ -165,6 +177,19 @@ function serialize(
       const children = (node.children ?? [])
         .map((c) => serialize(c, ctx))
         .filter((c): c is string => c !== null)
+      if (children.length === 0 && !node.flex && node.imageRef) {
+        const styleParts: string[] = []
+        if (node.layout) styleParts.push(`width: ${node.layout.w}`, `height: ${node.layout.h}`)
+        if (node.style?.radius) styleParts.push(`borderRadius: ${node.style.radius}`)
+        styleParts.push("objectFit: 'cover'")
+        const src = ctx.imageUrls?.[node.imageRef]
+        const alt = (node.name ?? '').replace(/"/g, '&quot;')
+        const style = `{{ ${styleParts.join(', ')} }}`
+        if (src) {
+          return `<img src="${src.replace(/"/g, '&quot;')}" alt="${alt}" style=${style} />`
+        }
+        return `<img data-figma-image-ref="${node.imageRef}" alt="${alt}" style=${style} />`
+      }
       if (children.length === 0 && !node.flex) {
         ctx.unresolved.push({
           id: node.id,
@@ -189,14 +214,16 @@ function serialize(
  * 把简化树序列化成 JSX 字符串 + 合并 import + 收集 unresolved。
  * @param root SimplifiedNode 根节点
  * @param textComponent 文本组件配置（registry `_text` 键），配置后 TEXT 节点输出为该组件
+ * @param imageUrls 可选的 Figma imageRef → 下载 URL 映射表
  */
 export function serializeTree(
   root: SimplifiedNode,
   textComponent?: TextComponentConfig,
+  imageUrls?: Record<string, string>,
 ): SerializeResult {
   const imports = new Map<string, Set<string>>()
   const unresolved: UnresolvedNode[] = []
-  const tsx = serialize(root, { imports, unresolved, textComponent }) ?? ''
+  const tsx = serialize(root, { imports, unresolved, textComponent, imageUrls }) ?? ''
   const importLines = [...imports.entries()].map(([source, comps]) => {
     const names = [...comps].sort().join(', ')
     return `import { ${names} } from '${source}'`

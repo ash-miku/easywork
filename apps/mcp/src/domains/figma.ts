@@ -23,11 +23,15 @@ export function registerFigmaTools(server: McpServer): void {
     'figma_to_code',
     {
       description:
-        'Figma 设计稿转 React 代码（确定性脚本转换，非 AI 生成）：命中的组件转成黑盒 TSX、散装节点转 Flex/原生元素，直接生成完整可运行的 .tsx 文件（import + export default function）。返回 { tsx, metaFile, meta }——tsx 为生成文件路径，metaFile 为伴随 meta JSON（componentName/imports/unresolved），读 metaFile 获取未解析节点信息。仅用于设计稿（还原 UI）；Figma 原型文档不适用本工具。',
+        'Figma 设计稿转 React 代码（确定性脚本转换，非 AI 生成）：命中的组件转成黑盒 TSX、散装节点转 Flex/原生元素（IMAGE 填充节点还原为 <img> 与真实资源链接而非空 <div>），直接生成完整可运行的 .tsx 文件（import + export default function），并默认拉取目标节点渲染预览图作为原生 MCP 图片块随结果返回。返回 { tsx, metaFile, meta }——tsx 为生成文件路径，metaFile 为伴随 meta JSON（componentName/imports/unresolved），读 metaFile 获取未解析节点信息。仅用于设计稿（还原 UI）；Figma 原型文档不适用本工具。',
       inputSchema: {
         url: z.string().describe('Figma 设计稿链接（含 fileKey 和 node-id）'),
+        includePreview: z
+          .boolean()
+          .optional()
+          .describe('是否拉取目标节点 PNG 预览图并以多模态图片块返回（默认 true）'),
       },
     },
-    async ({ url }) => call(() => figmaToCode(url)),
+    async ({ url, includePreview }) => call(() => figmaToCode(url, { includePreview })),
   )
 }

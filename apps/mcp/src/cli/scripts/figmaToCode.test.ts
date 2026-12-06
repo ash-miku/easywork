@@ -10,9 +10,11 @@ import {
   buildTsxSource,
   toComponentName,
   loadFigmaNodeTree,
+  figmaToCode,
 } from './figmaToCode'
-import type { SimplifiedNode } from '../utils/figmaSimplify'
-import type { SerializeResult } from '../utils/figmaJsxSerializer'
+import { simplifyTree, type SimplifiedNode } from '../utils/figmaSimplify'
+import { serializeTree, type SerializeResult } from '../utils/figmaJsxSerializer'
+import { isMediaResult } from '../utils/imageFetch'
 
 type FigmaRequestFn = (typeof import('@easywork/figma'))['request']
 
@@ -252,6 +254,85 @@ test('loadFigmaNodeTree 未定位到任务目录时兜底 API 不回写、不返
     )
     assert.equal(r.taskDir, undefined)
     assert.equal((r.document as { name?: string })?.name, 'n')
+  } finally {
+    restore()
+  }
+})
+
+test('simplifyTree + serializeTree 将 IMAGE 填充节点转为 <img> 而非空白 <div>', () => {
+  const simplified = simplifyTree(
+    {
+      id: '1:1',
+      name: 'Banner',
+      type: 'RECTANGLE',
+      absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 180 },
+      fills: [{ type: 'IMAGE', imageRef: 'img-ref-001' }],
+      cornerRadius: 8,
+    },
+    {},
+  )
+  assert.ok(simplified)
+  assert.equal(simplified.imageRef, 'img-ref-001')
+
+  const serialized = serializeTree(simplified, undefined, {
+    'img-ref-001': 'https://figma-alpha.test/banner.png',
+  })
+  assert.equal(
+    serialized.tsx,
+    '<img src="https://figma-alpha.test/banner.png" alt="Banner" style={{ width: 320, height: 180, borderRadius: 8, objectFit: \'cover\' }} />',
+  )
+})
+
+test('figmaToCode 默认拉取预览图与 IMAGE 资源，返回 MediaResult', async () => {
+  const [, restore] = withProjectRoot()
+  try {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00])
+    const apiFetcher = (async (path: string) => {
+      if (path === '/files/fileA/nodes') {
+        return {
+          nodes: {
+            '10:20': {
+              document: {
+                id: '10:20',
+                name: 'HeroCard',
+                type: 'RECTANGLE',
+                absoluteBoundingBox: { x: 0, y: 0, width: 200, height: 100 },
+                fills: [{ type: 'IMAGE', imageRef: 'ref-hero' }],
+              },
+            },
+          },
+        }
+      }
+      if (path === '/files/fileA/images') {
+        return { meta: { images: { 'ref-hero': 'https://figma.test/hero.png' } } }
+      }
+      if (path === '/images/fileA') {
+        return { images: { '10:20': 'https://figma.test/preview.png' } }
+      }
+      throw new Error(`unexpected path: ${path}`)
+    }) as unknown as FigmaRequestFn
+
+    const imageFetcher = (async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'content-type': 'image/png' }),
+      arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength),
+    })) as unknown as typeof fetch
+
+    const res = await figmaToCode('https://www.figma.com/design/fileA/Page?node-id=10-20', {
+      fetcher: apiFetcher,
+      imageFetcher,
+    })
+
+    assert.equal(isMediaResult(res), true)
+    if (isMediaResult(res)) {
+      assert.equal(res.images.length, 1)
+      assert.equal(res.images[0]!.mimeType, 'image/png')
+      const data = res.data as { tsxSource: string; meta: { imageAssets?: Record<string, string> } }
+      assert.match(data.tsxSource, /<img src="https:\/\/figma\.test\/hero\.png"/)
+      assert.equal(data.meta.imageAssets?.['ref-hero'], 'https://figma.test/hero.png')
+    }
   } finally {
     restore()
   }

@@ -152,10 +152,20 @@ const POLL_MAX_ATTEMPTS = 10
  * 清理钉钉导出 Markdown 中的内联 HTML 标签。
  *
  * 钉钉 export 转换器会残留大量 `<span style="...">`、`<br>` 等标签，
- * 本函数剥离这些标签同时保留有意义的 Markdown 语法（**bold**、~~strike~~、[]() 等）。
+ * 本函数先把 `<img src="...">` 转为标准 Markdown 图片语法 `![alt](src)`，
+ * 再剥离其余展示型 HTML 标签，同时保留有意义的 Markdown 语法（**bold**、~~strike~~、[]()、![]() 等）。
  */
 export function cleanHtmlTags(md: string): string {
   return md
+    .replace(/<img\b[^>]*>/gi, (tag) => {
+      const srcMatch = tag.match(/\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i)
+      const rawSrc = (srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3] ?? '').trim()
+      if (!rawSrc) return ''
+      const src = rawSrc.replace(/&amp;/gi, '&')
+      const altMatch = tag.match(/\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i)
+      const alt = (altMatch?.[1] ?? altMatch?.[2] ?? '').trim()
+      return `![${alt}](${src})`
+    })
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<span[^>]*>/gi, '')
     .replace(/<\/span>/gi, '')

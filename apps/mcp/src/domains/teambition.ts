@@ -28,12 +28,16 @@ export function registerTeambitionTools(server: McpServer): void {
   server.registerTool(
     'tb_get_task',
     {
-      description: `按短编号查询 Teambition 任务详情。返回 content（标题）、note（描述）、sprintId、tfsId（当前状态）、customfields、任务类型 sfcName 与前台链接 link。需要任务内容/字段/状态时调用；taskId 可用于其他 tb_* 工具。${LOGIN_HINT}`,
+      description: `按短编号查询 Teambition 任务详情。返回 content（标题）、note（描述）、sprintId、tfsId（当前状态）、customfields、任务类型 sfcName 与前台链接 link；默认自动通过富文本接口拉取描述与富文本自定义字段中的内嵌图片（不再仅显示 [图片] 占位符），并以原生 MCP 图片块随结果返回。需要任务内容/字段/状态时调用；taskId 可用于其他 tb_* 工具。${LOGIN_HINT}`,
       inputSchema: {
         shortIds: z.string().describe('任务短编号（形如 LTNQ-19995），多个用英文逗号分隔'),
+        includeImages: z
+          .boolean()
+          .optional()
+          .describe('是否自动拉取描述与富文本字段中的内嵌图片并以多模态图片块返回（默认 true）'),
       },
     },
-    async ({ shortIds }) => call(() => getTbTasks({ shortIds })),
+    async ({ shortIds, includeImages }) => call(() => getTbTasks({ shortIds, includeImages })),
   )
 
   server.registerTool(

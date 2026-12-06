@@ -141,3 +141,10 @@ test('cleanHtmlTags 保留 Markdown 表格和链接', () => {
   assert.ok(result.includes('[install_mysql.sh](https://example.com/file.sh)'))
   assert.ok(!result.includes('<span'))
 })
+
+test('cleanHtmlTags 将 HTML img 标签转为 Markdown 图片语法而非删除', () => {
+  const input =
+    '<p>说明：<img src="https://oss.dingtalk.test/a.png?k=1&amp;s=2" alt="架构图" width="500" /></p>'
+  const result = cleanHtmlTags(input)
+  assert.equal(result, '说明：![架构图](https://oss.dingtalk.test/a.png?k=1&s=2)')
+})

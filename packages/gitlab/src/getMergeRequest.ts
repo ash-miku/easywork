@@ -23,6 +23,13 @@ export const getMergeRequest = async (
   }
 
   const data = (await res.json()) as MergeRequestInfo
-  const { state, title, target_branch, source_branch } = data
-  return { state, title, target_branch, source_branch }
+  const { state, title, target_branch, source_branch, description, web_url } = data
+  return {
+    state,
+    title,
+    target_branch,
+    source_branch,
+    ...(description !== undefined ? { description } : {}),
+    ...(web_url !== undefined ? { web_url } : {}),
+  }
 }

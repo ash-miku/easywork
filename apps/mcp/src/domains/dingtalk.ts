@@ -23,12 +23,17 @@ export function registerDingtalkTools(server: McpServer): void {
     'dingtalk_doc',
     {
       description:
-        '导出钉钉文档为 Markdown。支持传入文档 URL、nodeId 或文档名（按名搜索）；在线文档与钉盘上传文件均可（自动分流：在线文档走 export 转换，钉盘文件走 OSS 原始下载）。需要读钉钉文档内容做需求分析/接入时调用。',
+        '导出钉钉文档为 Markdown（保留文档内图片链接并默认拉取为原生 MCP 图片块，钉盘图片文件直接返回原始图片而非 UTF-8 乱码）。支持传入文档 URL、nodeId 或文档名（按名搜索）；在线文档与钉盘上传文件均可（自动分流：在线文档走 export 转换，钉盘文件走 OSS 原始下载）。需要读钉钉文档内容做需求分析/接入时调用。',
       inputSchema: {
         url: z.string().describe('钉钉文档 URL / nodeId / 文档名'),
-        out: z.string().optional().describe('输出 markdown 文件路径（缺省返回内容本身）'),
+        out: z.string().optional().describe('输出文件路径（缺省返回内容本身）'),
+        includeImages: z
+          .boolean()
+          .optional()
+          .describe('是否拉取文档内图片或钉盘图片并以多模态图片块返回（默认 true）'),
       },
     },
-    async ({ url, out }) => call(() => fetchDingtalkDoc(url, out)),
+    async ({ url, out, includeImages }) =>
+      call(() => fetchDingtalkDoc(url, out, { includeImages })),
   )
 }

@@ -15,6 +15,7 @@ import { simplifyTree, type SimplifiedNode } from '../utils/figmaSimplify'
 import { serializeTree, type SerializeResult } from '../utils/figmaJsxSerializer'
 import { detectRepeatGroups } from '../utils/figmaRepeatDetect'
 import { resolveWorkflowRoot } from '../utils/projectRoot'
+import { fetchImagesBatch, withImages, type ImageMeta } from '../utils/imageFetch'
 
 /** 解析 Figma URL → { fileKey, nodeId }。 */
 export function parseFigmaUrl(input: string): { fileKey: string; nodeId: string } {
@@ -146,20 +147,45 @@ export async function loadFigmaNodeTree(
   }
 }
 
+/** 递归收集简化树中的所有唯一 Figma imageRef。 */
+function collectImageRefs(node: SimplifiedNode, out = new Set<string>()): Set<string> {
+  if (node.imageRef) out.add(node.imageRef)
+  for (const child of node.children ?? []) {
+    collectImageRefs(child, out)
+  }
+  return out
+}
+
+/** figmaToCode 可选参数。 */
+export interface FigmaToCodeOptions {
+  /** 是否调用 Figma Images API 拉取目标节点 PNG 预览图并以原生 MCP 图片块返回（默认 true） */
+  includePreview?: boolean
+  /** Figma API 请求函数（测试注入用） */
+  fetcher?: typeof request
+  /** 图片二进制下载函数（测试注入用） */
+  imageFetcher?: typeof fetch
+}
+
 /**
- * 核心入口：解析 Figma URL 并生成 React JSX 代码。
+ * 核心入口：解析 Figma URL 并生成 React JSX 代码，默认附带目标节点渲染预览图供多模态核对。
  * @param input Figma 设计稿 URL（须含 /design/<fileKey>/ 与 node-id）
- * @returns 落盘成功时 { tsx, metaFile, meta }；落盘失败回退时 { tsxSource, componentName, imports, unresolved, meta }
+ * @param options 可选配置（includePreview 默认 true）
+ * @returns 落盘成功时 { tsx, metaFile, meta }；落盘失败回退时 { tsxSource, componentName, imports, unresolved, meta }（含预览图时经 MediaResult 附带 MCP image block）
  */
-export async function figmaToCode(input: string): Promise<unknown> {
+export async function figmaToCode(
+  input: string,
+  options: FigmaToCodeOptions = {},
+): Promise<unknown> {
   if (!input) throw new Error('缺少参数：必须传入 Figma URL')
+  const includePreview = options.includePreview ?? true
+  const apiFetcher = options.fetcher ?? request
 
   const { fileKey, nodeId } = parseFigmaUrl(input)
   process.stderr.write(`正在生成代码：fileKey=${fileKey}, nodeId=${nodeId}...\n`)
 
   // 1. 拿完整节点树：优先从落盘 .figma.json 读取（fetchDocsFromNote 已落盘到 .meta/figma/），
   //    不存在才请求 API。文件名按 nodeId（横线格式）匹配，不再用 sha256 哈希。
-  const { document: root, taskDir } = await loadFigmaNodeTree(input, fileKey, nodeId)
+  const { document: root, taskDir } = await loadFigmaNodeTree(input, fileKey, nodeId, apiFetcher)
   if (!root) throw new Error('未找到目标节点')
 
   // 2. 加载 registry + 壳层剔除配置 + 文本组件配置 + 瘦身
@@ -171,8 +197,59 @@ export async function figmaToCode(input: string): Promise<unknown> {
     return { tsx: '', imports: [], unresolved: [], meta: { error: '根节点不可见' } }
   }
 
-  // 3. 序列化（传入文本组件配置）
-  const result = serializeTree(simplified, textComponent)
+  // 2.5. 若节点树中存在 IMAGE 填充，按 fileKey 解析 imageRef → 图片 URL（非阻断）
+  const imageRefs = collectImageRefs(simplified)
+  let imageUrls: Record<string, string> | undefined
+  if (imageRefs.size > 0) {
+    try {
+      const fillsRes = (await apiFetcher(`/files/${fileKey}/images`)) as {
+        meta?: { images?: Record<string, string> }
+      }
+      const allMap = fillsRes?.meta?.images ?? {}
+      const filtered: Record<string, string> = {}
+      for (const ref of imageRefs) {
+        if (allMap[ref]) filtered[ref] = allMap[ref]!
+      }
+      if (Object.keys(filtered).length > 0) imageUrls = filtered
+    } catch (err) {
+      process.stderr.write(
+        `获取 Figma 图片填充 URL 失败（非阻断）：${err instanceof Error ? err.message : String(err)}\n`,
+      )
+    }
+  }
+
+  // 3. 序列化（传入文本组件配置 + 图片 URL 映射）
+  const result = serializeTree(simplified, textComponent, imageUrls)
+
+  // 3.5. 拉取目标节点渲染预览图（供多模态模型直接比对视觉效果，非阻断）
+  let previewAttachment: Awaited<ReturnType<typeof fetchImagesBatch>>['attachments'] = []
+  let previewImageMeta: ImageMeta | undefined
+  if (includePreview) {
+    try {
+      const imgRes = (await apiFetcher(`/images/${fileKey}`, {
+        query: { ids: nodeId, format: 'png', scale: 2 },
+      })) as { images?: Record<string, string | null> }
+      const previewUrl = imgRes?.images?.[nodeId] ?? Object.values(imgRes?.images ?? {})[0] ?? null
+      if (previewUrl) {
+        const { attachments, metas } = await fetchImagesBatch(
+          [
+            {
+              url: previewUrl,
+              source: `figma:${nodeId}`,
+              label: `Figma 节点预览 ${String(root.name ?? nodeId)} (${nodeId})`,
+            },
+          ],
+          { fetcher: options.imageFetcher },
+        )
+        previewAttachment = attachments
+        previewImageMeta = metas[0]
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      process.stderr.write(`获取 Figma 节点预览图失败（非阻断）：${msg}\n`)
+      previewImageMeta = { source: `figma:${nodeId}`, status: 'failed', reason: msg }
+    }
+  }
 
   // 4. 中间产物落盘到任务级目录——stdout 不稳定可能被截断，通过文件交接给 AI
   const repeatGroups = detectRepeatGroups(simplified)
@@ -181,6 +258,8 @@ export async function figmaToCode(input: string): Promise<unknown> {
     resolvedNodes: countResolved(simplified),
     unresolvedNodes: result.unresolved.length,
     ...(repeatGroups.length > 0 ? { repeatGroups } : {}),
+    ...(imageUrls ? { imageAssets: imageUrls } : {}),
+    ...(previewImageMeta ? { previewImage: previewImageMeta } : {}),
   }
   const componentName = toComponentName(String(root.name ?? ''), nodeId.replace(/:/g, '-'))
   let paths: { tsxArtifact: string; metaArtifact: string } | null = null
@@ -196,16 +275,20 @@ export async function figmaToCode(input: string): Promise<unknown> {
   }
 
   // 5. 输出：落盘成功则返回 .tsx 路径 + 伴随 meta JSON 路径；落盘失败则 fallback 全量返回源码
-  if (paths) {
-    return { tsx: paths.tsxArtifact, metaFile: paths.metaArtifact, meta }
+  const payload = paths
+    ? { tsx: paths.tsxArtifact, metaFile: paths.metaArtifact, meta }
+    : {
+        tsxSource: buildTsxSource(result.imports, result.tsx, componentName),
+        componentName,
+        imports: result.imports,
+        unresolved: result.unresolved,
+        meta,
+      }
+
+  if (previewAttachment.length > 0) {
+    return withImages(payload, previewAttachment)
   }
-  return {
-    tsxSource: buildTsxSource(result.imports, result.tsx, componentName),
-    componentName,
-    imports: result.imports,
-    unresolved: result.unresolved,
-    meta,
-  }
+  return payload
 }
 
 /**

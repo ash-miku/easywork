@@ -25,6 +25,8 @@ export interface SimplifiedNode {
   flex?: FlexLayout
   /** 极简样式（散装兜底用）。 */
   style?: { bg?: string; radius?: number }
+  /** IMAGE 填充引用的 Figma imageRef（用于还原真实图片资源而非空 div 占位）。 */
+  imageRef?: string
   /** 命中 registry 的解析结果（黑盒）。 */
   resolved?: ResolvedComponent
   /** 子节点（命中 registry 的节点无 children）。 */
@@ -82,6 +84,19 @@ function mapCrossAxis(v?: string): string | undefined {
   return (
     { MIN: 'start', CENTER: 'center', MAX: 'end', BASELINE: 'baseline' } as Record<string, string>
   )[v ?? '']
+}
+
+/** 提取可见的 IMAGE 填充的 imageRef（Figma 图片资源引用）。 */
+function extractImageRef(raw: RawNode): string | undefined {
+  const fills = raw.fills as RawNode[] | undefined
+  if (!Array.isArray(fills)) return undefined
+  for (const fill of fills) {
+    if (fill?.visible === false) continue
+    if (fill?.type === 'IMAGE' && typeof fill.imageRef === 'string' && fill.imageRef) {
+      return fill.imageRef
+    }
+  }
+  return undefined
 }
 
 /** 提取极简样式（SOLID 背景色 + 圆角）。 */
@@ -208,6 +223,8 @@ export function simplifyTree(
   if (flex) out.flex = flex
   const style = extractStyle(raw)
   if (style) out.style = style
+  const imageRef = extractImageRef(raw)
+  if (imageRef) out.imageRef = imageRef
 
   // 子节点遍历：_layout 壳层剔除（Menu/Sidebar/RECTANGLE 等）在所有递归层统一生效。
   let rawChildren = (raw.children as RawNode[] | undefined)?.filter((c) => !isExcluded(c, layout))
