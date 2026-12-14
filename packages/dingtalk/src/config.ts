@@ -116,7 +116,7 @@ export async function getCorpAccessToken(): Promise<{ accessToken: string }> {
   return { accessToken: corpToken }
 }
 
-/** 重置缓存（测试间隔离用）。 */
+/** 重置凭证缓存（测试隔离、登录态变更后调用）。 */
 export function resetCache(): void {
   cached = undefined
   corpToken = null

@@ -9,6 +9,7 @@
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { readUserTokenFile, writeUserTokenFile, resolveBrokerUrl } from '@easywork/shared'
+import { resetCache } from '@easywork/dingtalk'
 
 const FIXED_PORT = 17382
 
@@ -130,6 +131,8 @@ export async function loginDingtalk(): Promise<{ success: true; nick?: string }>
   }
 
   writeUserTokenFile(existing)
+  // 登录态变更：使 dingtalk 包内的配置缓存失效（同进程后续调用立即生效）
+  resetCache()
 
   console.error(`钉钉登录成功！${nick ? `用户：${nick}` : ''}`)
   return { success: true, ...(nick ? { nick } : {}) }

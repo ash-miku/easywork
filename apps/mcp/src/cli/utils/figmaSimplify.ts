@@ -5,7 +5,20 @@ import {
   type RegistryNode,
   type ResolvedComponent,
   type LayoutConfig,
+  type NodeTypeHint,
 } from './figmaRegistry'
+
+/** 黑盒化时附带的子树摘要（供调用方判断「是否黑盒掉了大块内容」）。 */
+export interface ChildrenSummary {
+  /** 子树内部 TEXT 字符（去重，最多 20 条）。 */
+  texts: string[]
+  /** 直接子 INSTANCE 名称及数量（去重）。 */
+  instanceNames: string[]
+  /** 子树节点总数。 */
+  totalNodes: number
+  /** 超过阈值（50）时给 warning。 */
+  warning?: string
+}
 
 /** 瘦身后的节点（codegen 中间表示）。 */
 export interface SimplifiedNode {
@@ -29,6 +42,8 @@ export interface SimplifiedNode {
   imageRef?: string
   /** 命中 registry 的解析结果（黑盒）。 */
   resolved?: ResolvedComponent
+  /** 黑盒节点的内部子树摘要（判断是否误收大块内容）。 */
+  childrenSummary?: ChildrenSummary
   /** 子节点（命中 registry 的节点无 children）。 */
   children?: SimplifiedNode[]
 }
@@ -154,6 +169,35 @@ function isExcluded(node: RawNode, layout?: LayoutConfig): boolean {
   return false
 }
 
+/** 黑盒子树节点数 warning 阈值。 */
+export const CHILDREN_SUMMARY_WARNING_THRESHOLD = 50
+
+/**
+ * 统计黑盒节点的内部子树摘要：TEXT 字符、子 INSTANCE 名称、节点总数。
+ * @param raw 原始 figma 节点
+ */
+export function summarizeChildren(raw: RawNode): ChildrenSummary {
+  const texts = new Set<string>()
+  const instanceNames = new Set<string>()
+  let totalNodes = 0
+  const walk = (n: RawNode): void => {
+    totalNodes++
+    if (n.type === 'TEXT' && n.characters) texts.add(String(n.characters))
+    if (n.type === 'INSTANCE' && n.name) instanceNames.add(String(n.name))
+    for (const c of (n.children as RawNode[] | undefined) ?? []) walk(c)
+  }
+  for (const c of (raw.children as RawNode[] | undefined) ?? []) walk(c)
+  const out: ChildrenSummary = {
+    texts: [...texts].slice(0, 20),
+    instanceNames: [...instanceNames],
+    totalNodes,
+  }
+  if (totalNodes > CHILDREN_SUMMARY_WARNING_THRESHOLD) {
+    out.warning = `黑盒节点内部子树含 ${totalNodes} 个节点，可能黑盒掉了大块内容，请人工核对`
+  }
+  return out
+}
+
 /**
  * 瘦身原始 figma 节点：砍字段 + 命中 registry 黑盒化（裁内部子树）。
  * @param raw Figma API 原始节点
@@ -167,6 +211,8 @@ export function simplifyTree(
   layout?: LayoutConfig,
 ): SimplifiedNode | null {
   if (raw.visible === false) return null
+  // 截图（RECTANGLE）一律丢弃：不参与 codegen、不进规格输出
+  if (raw.type === 'RECTANGLE') return null
 
   const box = raw.absoluteBoundingBox as RawNode | undefined
   const boxLayout = box
@@ -178,10 +224,11 @@ export function simplifyTree(
       }
     : undefined
 
-  // 命中 registry → 黑盒化（不保留 children）。按 name 归一化匹配（非 componentId）。
-  // INSTANCE 与 FRAME 都尝试匹配（FRAME 用于 DetailRow 等"容器即组件"场景）；
-  // resolveComponent 未命中返回 null，普通 FRAME 不受影响（仅多一次查表）。
+  // 命中 registry → 黑盒化（不保留 children，附 childrenSummary 供误收排查）。
+  // 匹配收紧：INSTANCE 优先按 componentId 匹配、再按 name；FRAME 仅 entry.matchFrame=true 才命中
+  // （防止普通容器 FRAME 因名字恰同 registry 条目被整块收空，如列表 FRAME 恰好叫 card）。
   if (raw.type === 'INSTANCE' || raw.type === 'FRAME') {
+    const nodeType = raw.type as NodeTypeHint
     const regNode: RegistryNode = {
       name: raw.name as string,
       componentProperties: raw.componentProperties as RegistryNode['componentProperties'],
@@ -189,7 +236,10 @@ export function simplifyTree(
       children: toRegistryChildren(raw.children as RawNode[] | undefined), // 规则⑨ 子节点取值用
       layout: boxLayout ? { w: boxLayout.w, h: boxLayout.h } : undefined,
     }
-    const resolved = resolveComponent(regNode, registry)
+    const resolved = resolveComponent(regNode, registry, {
+      nodeType,
+      ...(raw.componentId ? { componentId: String(raw.componentId) } : {}),
+    })
     if (resolved) {
       return {
         id: raw.id as string,
@@ -197,6 +247,7 @@ export function simplifyTree(
         type: raw.type as string,
         layout: boxLayout,
         resolved,
+        childrenSummary: summarizeChildren(raw),
       }
     }
   }

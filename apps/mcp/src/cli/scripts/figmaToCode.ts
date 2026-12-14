@@ -8,13 +8,13 @@
  * 确定性部分（映射/黑盒/散装转换/序列化）全在此完成，不调 LLM。
  */
 import { request } from '@easywork/figma'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { loadRegistry, loadLayoutConfig, loadTextConfig } from '../utils/figmaRegistry'
 import { simplifyTree, type SimplifiedNode } from '../utils/figmaSimplify'
 import { serializeTree, type SerializeResult } from '../utils/figmaJsxSerializer'
 import { detectRepeatGroups } from '../utils/figmaRepeatDetect'
-import { resolveWorkflowRoot } from '../utils/projectRoot'
+import { resolveProjectRoot } from '../utils/projectRoot'
 import { fetchImagesBatch, withImages, type ImageMeta } from '../utils/imageFetch'
 
 /** 解析 Figma URL → { fileKey, nodeId }。 */
@@ -43,108 +43,56 @@ export function extractNodeIdFromHash(hash: string): string | null {
 const FILE_REQUEST_TIMEOUT = 180000
 
 /**
- * 为缓存回写定位任务目录：优先 YUNQUDEV_TASK_DIR 环境变量（devFlow figma 注入），
- * 否则扫描 workflow 下各任务的 figma-links.json 匹配 fileKey+nodeId。
- * @param fileKey Figma fileKey
- * @param nodeId 冒号格式 nodeId（与 figma-links.json 落盘格式一致）
- * @param workflowRoot workflow 根目录
- * @returns 任务目录绝对路径；未定位到返回 undefined
- */
-function resolveTaskDirForCache(
-  fileKey: string,
-  nodeId: string,
-  workflowRoot: string,
-): string | undefined {
-  const envDir = process.env.YUNQUDEV_TASK_DIR
-  if (envDir && existsSync(envDir)) return envDir
-  try {
-    for (const entry of readdirSync(workflowRoot)) {
-      const linksPath = resolve(workflowRoot, entry, 'figma-links.json')
-      if (!existsSync(linksPath)) continue
-      try {
-        const links = JSON.parse(readFileSync(linksPath, 'utf8')) as Array<{
-          fileKey?: string
-          nodeId?: string
-        }>
-        if (links.some((l) => l.fileKey === fileKey && l.nodeId === nodeId)) {
-          return resolve(workflowRoot, entry)
-        }
-      } catch {
-        // 单个清单解析失败跳过该任务目录
-      }
-    }
-  } catch {
-    // workflow 目录不存在或不可读
-  }
-  return undefined
-}
-
-/**
- * 加载 Figma 节点树。优先从落盘 .figma.json 读取（fetchDocsFromNote 已落盘到
- * `.yunqudev/workflow/<tbId>/.meta/figma/<nodeId>.figma.json`），不存在才兜底请求 API。
- * 兜底成功后把原始响应回写缓存（任务目录定位：YUNQUDEV_TASK_DIR 环境变量 → 扫描
- * figma-links.json 匹配），避免重跑重复拉取大文件再次超时；同时返回 taskDir 让
- * figma-out 产物也能落盘。
- * figmaToCode 作为独立脚本调用、不知道当前 tbId，故遍历 workflow 下所有任务子目录查找匹配文件。
+ * 加载 Figma 节点树。缓存统一落 `<项目根>/.yunqudev/figma/<fileKey>/<nodeId>.figma.json`
+ * （figma 三工具共用；旧任务目录 `.yunqudev/workflow/` 缓存机制已废弃）。
+ * 缓存不存在才请求 API，成功后回写。
  * @param _input 原始输入 URL（保留签名兼容；nodeId 已由调用方解析，不再需要从此截断哈希）
  * @param fileKey Figma fileKey
  * @param nodeId 冒号格式 nodeId（落盘文件名与兜底请求均使用）
  * @param fetcher 请求函数（默认真实 Figma API，测试注入用）
- * @returns document 为节点树根；taskDir 为命中的任务目录（未定位到时为 undefined）
+ * @returns document 为节点树根
  */
 export async function loadFigmaNodeTree(
   _input: string,
   fileKey: string,
   nodeId: string,
   fetcher: typeof request = request,
-): Promise<{ document: Record<string, unknown> | undefined; taskDir?: string }> {
+): Promise<{ document: Record<string, unknown> | undefined }> {
   const safeId = nodeId.replace(/:/g, '-')
   const fileName = `${safeId}.figma.json`
 
-  const workflowRoot = resolveWorkflowRoot()
-  try {
-    for (const entry of readdirSync(workflowRoot)) {
-      const candidate = resolve(workflowRoot, entry, '.meta', 'figma', fileName)
-      if (existsSync(candidate)) {
-        process.stderr.write(`从落盘文件读取：${candidate}\n`)
-        const data = JSON.parse(readFileSync(candidate, 'utf8')) as {
-          nodes?: Record<string, { document?: Record<string, unknown> }>
-        }
-        return {
-          document: data.nodes ? Object.values(data.nodes)[0]?.document : undefined,
-          taskDir: resolve(workflowRoot, entry),
-        }
-      }
-    }
-  } catch {
-    // workflow 目录不存在或不可读 → 兜底 API
+  const figmaCacheFile = resolve(resolveProjectRoot(), '.yunqudev', 'figma', fileKey, fileName)
+  if (existsSync(figmaCacheFile)) {
+    process.stderr.write(`从缓存读取：${figmaCacheFile}\n`)
+    return { document: readNodeTreeFile(figmaCacheFile) }
   }
 
-  // 兜底：文件不存在才请求 API（大文件超时放大到 3 分钟）
-  process.stderr.write('落盘文件不存在，请求 Figma API...\n')
+  // 兜底：缓存不存在才请求 API（大文件超时放大到 3 分钟）
+  process.stderr.write('缓存不存在，请求 Figma API...\n')
   const data = (await fetcher(`/files/${fileKey}/nodes`, {
     query: { ids: nodeId },
     timeout: FILE_REQUEST_TIMEOUT,
   })) as { nodes?: Record<string, { document?: Record<string, unknown> }> }
 
   // API 成功后回写缓存，重跑直接读盘不再拉取
-  const taskDir = resolveTaskDirForCache(fileKey, nodeId, workflowRoot)
-  if (taskDir) {
-    try {
-      const dir = resolve(taskDir, '.meta', 'figma')
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(resolve(dir, fileName), JSON.stringify(data), 'utf8')
-      process.stderr.write(`已回写缓存：${resolve(dir, fileName)}\n`)
-    } catch (err) {
-      process.stderr.write(`回写缓存失败（非阻断）：${(err as Error).message}\n`)
-    }
-  } else {
-    process.stderr.write('未定位到任务目录，跳过缓存回写\n')
+  try {
+    mkdirSync(resolve(figmaCacheFile, '..'), { recursive: true })
+    writeFileSync(figmaCacheFile, JSON.stringify(data), 'utf8')
+    process.stderr.write(`已回写缓存：${figmaCacheFile}\n`)
+  } catch (err) {
+    process.stderr.write(`回写缓存失败（非阻断）：${(err as Error).message}\n`)
   }
   return {
     document: data.nodes ? Object.values(data.nodes)[0]?.document : undefined,
-    taskDir,
   }
+}
+
+/** 读节点树缓存 JSON，提取 document。 */
+function readNodeTreeFile(file: string): Record<string, unknown> | undefined {
+  const data = JSON.parse(readFileSync(file, 'utf8')) as {
+    nodes?: Record<string, { document?: Record<string, unknown> }>
+  }
+  return data.nodes ? Object.values(data.nodes)[0]?.document : undefined
 }
 
 /** 递归收集简化树中的所有唯一 Figma imageRef。 */
@@ -156,9 +104,21 @@ function collectImageRefs(node: SimplifiedNode, out = new Set<string>()): Set<st
   return out
 }
 
+/**
+ * 画板拆分判定：传入节点是 CANVAS / SECTION，或直接子节点含 ≥2 个 FRAME 时按画板拆分。
+ * @param root 节点树根
+ * @returns 是否需要拆分
+ */
+export function shouldSplitFrames(root: Record<string, unknown>): boolean {
+  const type = String(root.type ?? '')
+  if (type === 'CANVAS' || type === 'SECTION') return true
+  const children = (root.children as Record<string, unknown>[] | undefined) ?? []
+  return children.filter((c) => String(c.type ?? '') === 'FRAME').length >= 2
+}
+
 /** figmaToCode 可选参数。 */
 export interface FigmaToCodeOptions {
-  /** 是否调用 Figma Images API 拉取目标节点 PNG 预览图并以原生 MCP 图片块返回（默认 true） */
+  /** 单画板时是否调用 Figma Images API 拉取目标节点 PNG 预览图并以原生 MCP 图片块返回（默认 true） */
   includePreview?: boolean
   /** Figma API 请求函数（测试注入用） */
   fetcher?: typeof request
@@ -167,10 +127,13 @@ export interface FigmaToCodeOptions {
 }
 
 /**
- * 核心入口：解析 Figma URL 并生成 React JSX 代码，默认附带目标节点渲染预览图供多模态核对。
+ * 核心入口：解析 Figma URL 并生成 React JSX 代码，单画板时默认附带目标节点渲染预览图供多模态核对。
+ * 画板感知：传入节点是 CANVAS / SECTION 或直接子节点含多个 FRAME 时按画板拆分，
+ * 每个画板生成独立 .tsx + meta；非 FRAME 顶层子节点（如参考截图）跳过并列入 skipped。
  * @param input Figma 设计稿 URL（须含 /design/<fileKey>/ 与 node-id）
  * @param options 可选配置（includePreview 默认 true）
- * @returns 落盘成功时 { tsx, metaFile, meta }；落盘失败回退时 { tsxSource, componentName, imports, unresolved, meta }（含预览图时经 MediaResult 附带 MCP image block）
+ * @returns 单画板（未拆分）时 { tsx, metaFile, meta } 或 fallback { tsxSource, ... }（含预览图时经 MediaResult 附带 MCP image block）；
+ *          拆分时 { frames, outputs: [{ frameId, frameName, tsx, metaFile }], skipped }
  */
 export async function figmaToCode(
   input: string,
@@ -183,21 +146,64 @@ export async function figmaToCode(
   const { fileKey, nodeId } = parseFigmaUrl(input)
   process.stderr.write(`正在生成代码：fileKey=${fileKey}, nodeId=${nodeId}...\n`)
 
-  // 1. 拿完整节点树：优先从落盘 .figma.json 读取（fetchDocsFromNote 已落盘到 .meta/figma/），
-  //    不存在才请求 API。文件名按 nodeId（横线格式）匹配，不再用 sha256 哈希。
-  const { document: root, taskDir } = await loadFigmaNodeTree(input, fileKey, nodeId, apiFetcher)
+  // 1. 拿完整节点树：优先读缓存（.yunqudev/figma/<fileKey>/），不存在才请求 API。
+  const { document: root } = await loadFigmaNodeTree(input, fileKey, nodeId, apiFetcher)
   if (!root) throw new Error('未找到目标节点')
 
-  // 2. 加载 registry + 壳层剔除配置 + 文本组件配置 + 瘦身
+  // 2. 加载 registry + 壳层剔除配置 + 文本组件配置
   const registry = loadRegistry()
   const layout = loadLayoutConfig()
   const textComponent = loadTextConfig()
-  const simplified = simplifyTree(root, registry, layout)
+
+  // 3. 画板拆分判定
+  const rootRaw = root as Record<string, unknown>
+  const split = shouldSplitFrames(rootRaw)
+  const outDir = resolve(resolveProjectRoot(), '.yunqudev', 'figma', fileKey, 'code')
+  const id = nodeId.replace(/:/g, '-')
+
+  if (split) {
+    const children = ((rootRaw.children as Record<string, unknown>[] | undefined) ?? []).filter(
+      (c) => c.visible !== false,
+    )
+    const frameNodes = children.filter((c) => String(c.type ?? '') === 'FRAME')
+    const skipped = children
+      .filter((c) => String(c.type ?? '') !== 'FRAME')
+      .map((c) => ({ id: String(c.id), name: String(c.name ?? ''), type: String(c.type ?? '') }))
+    mkdirSync(outDir, { recursive: true })
+    const outputs = frameNodes.map((frame) => {
+      const frameId = String(frame.id)
+      const simplified = simplifyTree(frame, registry, layout)
+      const result =
+        simplified === null
+          ? ({ tsx: '', imports: [], unresolved: [] } as SerializeResult)
+          : serializeTree(simplified, textComponent)
+      const meta = {
+        figmaName: String(frame.name ?? ''),
+        resolvedNodes: simplified ? countResolved(simplified) : 0,
+        unresolvedNodes: result.unresolved.length,
+        ...(simplified ? {} : { error: '画板不可见' }),
+      }
+      const componentName = toComponentName(String(frame.name ?? ''), frameId.replace(/:/g, '-'))
+      const paths = writeArtifacts(outDir, frameId, simplified, result, meta, componentName)
+      return { frameId, frameName: String(frame.name ?? ''), tsx: paths.tsx, metaFile: paths.meta }
+    })
+    return {
+      frames: frameNodes.map((f) => ({
+        id: String(f.id),
+        name: String(f.name ?? ''),
+        type: String(f.type ?? ''),
+      })),
+      outputs,
+      ...(skipped.length > 0 ? { skipped } : {}),
+    }
+  }
+
+  // 4. 单画板（未拆分）路径：瘦身为根节点本身
+  const simplified = simplifyTree(rootRaw, registry, layout)
   if (!simplified) {
     return { tsx: '', imports: [], unresolved: [], meta: { error: '根节点不可见' } }
   }
-
-  // 2.5. 若节点树中存在 IMAGE 填充，按 fileKey 解析 imageRef → 图片 URL（非阻断）
+  // 4.1. 若节点树中存在 IMAGE 填充，按 fileKey 解析 imageRef → 图片 URL（非阻断）
   const imageRefs = collectImageRefs(simplified)
   let imageUrls: Record<string, string> | undefined
   if (imageRefs.size > 0) {
@@ -218,10 +224,10 @@ export async function figmaToCode(
     }
   }
 
-  // 3. 序列化（传入文本组件配置 + 图片 URL 映射）
+  // 4.2. 序列化（传入文本组件配置 + 图片 URL 映射）
   const result = serializeTree(simplified, textComponent, imageUrls)
 
-  // 3.5. 拉取目标节点渲染预览图（供多模态模型直接比对视觉效果，非阻断）
+  // 4.3. 拉取目标节点渲染预览图（供多模态模型直接比对视觉效果，非阻断）
   let previewAttachment: Awaited<ReturnType<typeof fetchImagesBatch>>['attachments'] = []
   let previewImageMeta: ImageMeta | undefined
   if (includePreview) {
@@ -251,32 +257,29 @@ export async function figmaToCode(
     }
   }
 
-  // 4. 中间产物落盘到任务级目录——stdout 不稳定可能被截断，通过文件交接给 AI
+  // 5. 中间产物落盘——stdout 不稳定可能被截断，通过文件交接给 AI
   const repeatGroups = detectRepeatGroups(simplified)
   const meta = {
-    figmaName: root.name,
+    figmaName: rootRaw.name,
     resolvedNodes: countResolved(simplified),
     unresolvedNodes: result.unresolved.length,
     ...(repeatGroups.length > 0 ? { repeatGroups } : {}),
     ...(imageUrls ? { imageAssets: imageUrls } : {}),
     ...(previewImageMeta ? { previewImage: previewImageMeta } : {}),
   }
-  const componentName = toComponentName(String(root.name ?? ''), nodeId.replace(/:/g, '-'))
-  let paths: { tsxArtifact: string; metaArtifact: string } | null = null
-  if (taskDir) {
-    try {
-      paths = dumpFigmaArtifacts(taskDir, nodeId, simplified, result, meta, componentName)
-      process.stderr.write(`中间产物已落盘到：${resolve(taskDir, 'figma-out')}\n`)
-    } catch (err) {
-      process.stderr.write(`中间产物落盘失败（非阻断）：${(err as Error).message}\n`)
-    }
-  } else {
-    process.stderr.write('未关联任务目录，跳过中间产物落盘\n')
+  const componentName = toComponentName(String(rootRaw.name ?? ''), id)
+  let paths: { tsx: string; meta: string } | null = null
+  try {
+    mkdirSync(outDir, { recursive: true })
+    paths = writeArtifacts(outDir, nodeId, simplified, result, meta, componentName)
+    process.stderr.write(`中间产物已落盘到：${outDir}\n`)
+  } catch (err) {
+    process.stderr.write(`中间产物落盘失败（非阻断）：${(err as Error).message}\n`)
   }
 
-  // 5. 输出：落盘成功则返回 .tsx 路径 + 伴随 meta JSON 路径；落盘失败则 fallback 全量返回源码
+  // 6. 输出：落盘成功则返回 .tsx 路径 + 伴随 meta JSON 路径；落盘失败则 fallback 全量返回源码
   const payload = paths
-    ? { tsx: paths.tsxArtifact, metaFile: paths.metaArtifact, meta }
+    ? { tsx: paths.tsx, metaFile: paths.meta, meta }
     : {
         tsxSource: buildTsxSource(result.imports, result.tsx, componentName),
         componentName,
@@ -292,7 +295,41 @@ export async function figmaToCode(
 }
 
 /**
- * 把 figma-to-react 中间产物落盘到任务级目录 `workflow/<tbId>/figma-out/`。
+ * 写单个节点的三份产物（tree JSON / code tsx / meta JSON）到指定目录。
+ * @param outDir 输出目录
+ * @param nodeId 冒号格式 nodeId，文件名转横线
+ * @returns { tree, tsx, meta } 文件绝对路径
+ */
+function writeArtifacts(
+  outDir: string,
+  nodeId: string,
+  simplified: SimplifiedNode | null,
+  code: SerializeResult,
+  meta: Record<string, unknown>,
+  componentName: string,
+): { tree: string; tsx: string; meta: string } {
+  const id = nodeId.replace(/:/g, '-')
+  const treeArtifact = resolve(outDir, `figma-tree-${id}.json`)
+  const tsxArtifact = resolve(outDir, `figma-code-${id}.tsx`)
+  const metaArtifact = resolve(outDir, `figma-meta-${id}.json`)
+  if (simplified) {
+    writeFileSync(treeArtifact, JSON.stringify(simplified, null, 2) + '\n', 'utf8')
+  }
+  writeFileSync(tsxArtifact, buildTsxSource(code.imports, code.tsx, componentName), 'utf8')
+  writeFileSync(
+    metaArtifact,
+    JSON.stringify(
+      { componentName, imports: code.imports, unresolved: code.unresolved, meta },
+      null,
+      2,
+    ) + '\n',
+    'utf8',
+  )
+  return { tree: treeArtifact, tsx: tsxArtifact, meta: metaArtifact }
+}
+
+/**
+ * 把 figma-to-react 中间产物落盘到指定目录（dumpFigmaArtifacts，保留旧签名供外部调用）。
  * - `figma-tree-<nodeId>.json`：simplifyTree 产出的 SimplifiedNode 树
  * - `figma-code-<nodeId>.tsx`：**完整可运行的组件文件**（import 块 + export default function + 序列化 jsx）
  * - `figma-meta-<nodeId>.json`：伴随元信息（componentName / imports / unresolved / meta），供 AI 处理未解析节点
@@ -313,23 +350,9 @@ export function dumpFigmaArtifacts(
   componentName: string,
 ): { tsxArtifact: string; metaArtifact: string; treeArtifact: string } {
   const outDir = resolve(taskDir, 'figma-out')
-  const id = nodeId.replace(/:/g, '-')
   mkdirSync(outDir, { recursive: true })
-  const treeArtifact = resolve(outDir, `figma-tree-${id}.json`)
-  const tsxArtifact = resolve(outDir, `figma-code-${id}.tsx`)
-  const metaArtifact = resolve(outDir, `figma-meta-${id}.json`)
-  writeFileSync(treeArtifact, JSON.stringify(simplified, null, 2) + '\n', 'utf8')
-  writeFileSync(tsxArtifact, buildTsxSource(code.imports, code.tsx, componentName), 'utf8')
-  writeFileSync(
-    metaArtifact,
-    JSON.stringify(
-      { componentName, imports: code.imports, unresolved: code.unresolved, meta },
-      null,
-      2,
-    ) + '\n',
-    'utf8',
-  )
-  return { tsxArtifact, metaArtifact, treeArtifact }
+  const r = writeArtifacts(outDir, nodeId, simplified, code, meta, componentName)
+  return { tsxArtifact: r.tsx, metaArtifact: r.meta, treeArtifact: r.tree }
 }
 
 /**

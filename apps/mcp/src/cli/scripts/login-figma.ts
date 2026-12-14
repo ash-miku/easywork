@@ -9,6 +9,7 @@
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { readUserTokenFile, writeUserTokenFile, resolveBrokerUrl } from '@easywork/shared'
+import { resetSecretsCache } from '@easywork/figma'
 
 const FIXED_PORT = 17381
 
@@ -113,6 +114,8 @@ export async function loginFigma(): Promise<{ success: true }> {
   }
 
   writeUserTokenFile(existing)
+  // 登录态变更：使 figma 包内的配置缓存失效（同进程后续调用立即生效）
+  resetSecretsCache()
 
   console.error('Figma 登录成功！')
   return { success: true }

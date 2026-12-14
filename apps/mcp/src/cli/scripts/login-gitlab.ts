@@ -9,6 +9,7 @@
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { readUserTokenFile, writeUserTokenFile, resolveBrokerUrl } from '@easywork/shared'
+import { resetSecretsCache } from '@easywork/gitlab'
 
 const FIXED_PORT = 8765
 
@@ -108,6 +109,8 @@ export async function loginGitlab(): Promise<unknown> {
     expireAt: Date.now() + expiresIn * 1000,
   }
   writeUserTokenFile(existing)
+  // 登录态变更：使 gitlab 包内的配置缓存失效（同进程后续调用立即生效）
+  resetSecretsCache()
 
   console.error('GitLab 登录成功！')
   return { ok: true }

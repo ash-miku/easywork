@@ -2,14 +2,14 @@
 /**
  * easywork-mcp — easywork 研发 MCP server 入口。
  *
- * stdio 传输；7 域 21 个原子工具（teambition / gitlab / review / commit / figma / dingtalk / ops）。
+ * stdio 传输；7 域 23 个原子工具（teambition / gitlab / review / commit / figma / dingtalk / ops）。
  * 工具零流程耦合：每个工具独立可用，流程由宿主 agent 自行编排。
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { readFileSync, realpathSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { registerTeambitionTools } from './domains/teambition'
 import { registerGitlabTools } from './domains/gitlab'
 import { registerReviewTools } from './domains/review'
@@ -47,6 +47,13 @@ async function main(): Promise<void> {
   await server.connect(new StdioServerTransport())
 }
 
-// 仅作为可执行入口时启动（被测试 import 时不连 stdio）
-const isEntry = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+/** 判断当前模块是否作为可执行入口运行（兼容 npx / 全局 bin 软链） */
+const isEntry = ((): boolean => {
+  if (!process.argv[1]) return false
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+})()
 if (isEntry) await main()

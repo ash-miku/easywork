@@ -14,6 +14,7 @@ import {
   writeUserTokenFile,
   resolveBrokerUrl,
 } from '@easywork/shared'
+import { resetSecretsCache } from '@easywork/teambition'
 
 const FIXED_PORT = 17380
 
@@ -116,6 +117,8 @@ export async function loginTeambition(): Promise<unknown> {
   if (!existing.brokerUrl) {
     writeUserTokenFile({ ...readUserTokenFile(), brokerUrl } as Record<string, unknown>)
   }
+  // 登录态变更：使 teambition 包内的配置缓存失效（同进程后续调用立即生效）
+  resetSecretsCache()
 
   console.error(`登录成功！userId=${userId}`)
   return { userId, orgId }

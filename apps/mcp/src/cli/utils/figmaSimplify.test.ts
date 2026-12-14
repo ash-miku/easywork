@@ -111,6 +111,7 @@ test('命中 registry 的 FRAME 黑盒化（DetailRow）：内部子树裁掉，
     detailrow: {
       component: 'DetailRow',
       import: '@/components/DetailRow',
+      matchFrame: true,
       props: {
         label: { from: 'childText', childName: 'Input Label' },
         children: { from: 'childValue' },
@@ -316,4 +317,137 @@ test('有 auto-layout 容器的子节点保持节点树原序（不重排）', (
   // auto-layout 不重排：A 在前 B 在后（尽管 B 的 x 更小）
   assert.equal(out.children?.[0]?.name, 'A')
   assert.equal(out.children?.[1]?.name, 'B')
+})
+
+test('黑盒匹配收紧：FRAME 默认不参与 name 匹配（即使名字命中 registry）', () => {
+  const registry = {
+    card: { component: 'Card', import: 'antd', matchFrame: false },
+  }
+  const raw = {
+    id: 'f:1',
+    name: 'card',
+    type: 'FRAME',
+    absoluteBoundingBox: { x: 0, y: 0, width: 1200, height: 600 },
+    children: [
+      {
+        id: 't',
+        name: 'T',
+        type: 'TEXT',
+        characters: '列表内容',
+        absoluteBoundingBox: { x: 0, y: 0, width: 10, height: 10 },
+      },
+    ],
+  }
+  const out = simplifyTree(raw, registry) as SimplifiedNode
+  assert.equal(out.resolved, undefined)
+  assert.ok(out.children?.length) // 不黑盒，子树保留
+})
+
+test('黑盒匹配收紧：registry 条目 matchFrame=true 时 FRAME 允许命中', () => {
+  const registry = {
+    detailrow: { component: 'DetailRow', import: '@/c', matchFrame: true },
+  }
+  const raw = {
+    id: 'f:1',
+    name: 'DetailRow',
+    type: 'FRAME',
+    absoluteBoundingBox: { x: 0, y: 0, width: 300, height: 40 },
+    children: [
+      {
+        id: 'c',
+        name: 'V',
+        type: 'TEXT',
+        characters: 'v',
+        absoluteBoundingBox: { x: 0, y: 0, width: 10, height: 10 },
+      },
+    ],
+  }
+  const out = simplifyTree(raw, registry) as SimplifiedNode
+  assert.equal(out.resolved?.component, 'DetailRow')
+  assert.equal(out.children, undefined)
+})
+
+test('黑盒匹配收紧：INSTANCE 优先 componentId 匹配', () => {
+  const registry = {
+    card: { component: 'Card', import: 'antd' },
+    mybtn: { component: 'MyButton', import: '@/c', componentIds: ['902:70370'] },
+  }
+  const raw = {
+    id: 'i:1',
+    name: 'card', // name 会命中 card，但 componentId 应优先命中 MyButton
+    type: 'INSTANCE',
+    componentId: '902:70370',
+    absoluteBoundingBox: { x: 0, y: 0, width: 96, height: 32 },
+  }
+  const out = simplifyTree(raw, registry) as SimplifiedNode
+  assert.equal(out.resolved?.component, 'MyButton')
+})
+
+test('黑盒化附 childrenSummary：文本/子组件/节点总数，超阈值给 warning', () => {
+  const registry = {
+    card: { component: 'Card', import: 'antd' },
+  }
+  const mk = (childCount: number) => ({
+    id: 'i:1',
+    name: 'Card',
+    type: 'INSTANCE',
+    absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 100 },
+    children: [
+      ...Array.from({ length: childCount }, (_, i) => ({
+        id: `c${i}`,
+        name: 'Row',
+        type: 'TEXT',
+        characters: `行${i}`,
+        absoluteBoundingBox: { x: 0, y: 0, width: 10, height: 10 },
+      })),
+    ],
+  })
+  const small = simplifyTree(mk(3), registry) as SimplifiedNode
+  assert.deepEqual(small.childrenSummary?.texts, ['行0', '行1', '行2'])
+  assert.equal(small.childrenSummary?.totalNodes, 3)
+  assert.equal(small.childrenSummary?.warning, undefined)
+
+  const big = simplifyTree(mk(60), registry) as SimplifiedNode
+  assert.equal(big.childrenSummary?.totalNodes, 60)
+  assert.match(big.childrenSummary?.warning ?? '', /60 个节点/)
+})
+
+test('RECTANGLE（截图）一律裁掉，不进 codegen 树', () => {
+  const raw = {
+    id: 'p',
+    name: 'Page',
+    type: 'CANVAS',
+    children: [
+      {
+        id: 'shot',
+        name: '旧版截图',
+        type: 'RECTANGLE',
+        absoluteBoundingBox: { x: 0, y: 0, width: 800, height: 600 },
+      },
+      {
+        id: 'f',
+        name: 'Frame',
+        type: 'FRAME',
+        absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 100 },
+        children: [
+          {
+            id: 'inner-shot',
+            name: '内嵌截图',
+            type: 'RECTANGLE',
+            absoluteBoundingBox: { x: 0, y: 0, width: 10, height: 10 },
+          },
+          {
+            id: 't',
+            name: 'T',
+            type: 'TEXT',
+            characters: 'hi',
+            absoluteBoundingBox: { x: 0, y: 0, width: 10, height: 10 },
+          },
+        ],
+      },
+    ],
+  }
+  const out = simplifyTree(raw, {}) as SimplifiedNode
+  assert.equal(out.children?.length, 1)
+  assert.equal(out.children?.[0]?.children?.length, 1) // 内嵌 RECTANGLE 也被裁掉，只剩 TEXT
 })

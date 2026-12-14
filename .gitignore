@@ -25,6 +25,7 @@ apps/teambition-oauth-server/dist
 
 # 项目级工具运行态(各项目自生,不入库)
 .yunqudev/
+# 其中 figma 工具运行态说明:节点树缓存/规格文本/导出图片/代码产物均在 .yunqudev/figma/ 下
 
 # figma 脚本运行产物(本地测试拉取的设计稿 JSON/PNG/MD,不入库)
 packages/figma/data

@@ -36,6 +36,10 @@ export interface RegistryEntry {
   require?: string[]
   /** 泛型参数名（如 Table 需要泛型 → 输出 <Table<RecordType> ...>，agent 替换为业务类型）。 */
   generic?: string
+  /** 允许 FRAME 节点按 name 命中本条目（默认仅 INSTANCE 参与 name 匹配，防止普通容器 FRAME 误命中黑盒）。 */
+  matchFrame?: boolean
+  /** 可匹配的 Figma componentId 列表（INSTANCE 优先按此匹配，跨文件比 name 稳定）。 */
+  componentIds?: string[]
   /** 组件级条件切换（如 Table→ResizableTable）。 */
   alternatives?: Array<{
     when: Record<string, unknown>
@@ -46,6 +50,17 @@ export interface RegistryEntry {
 
 /** registry 全表：归一化 name → entry。 */
 export type Registry = Record<string, RegistryEntry>
+
+/** nodeType 参与匹配的类别（黑盒匹配收紧用）。 */
+export type NodeTypeHint = 'INSTANCE' | 'FRAME' | 'OTHER'
+
+/** registry 查找上下文：除 name 外可提供 nodeType 与 componentId 以收紧匹配。 */
+export interface LookupContext {
+  /** Figma 节点类型（INSTANCE / FRAME / 其他）。 */
+  nodeType?: NodeTypeHint
+  /** 节点的 componentId（INSTANCE 携带）。 */
+  componentId?: string
+}
 
 /** 页面壳层剔除配置（registry JSON 的 `_layout` 键，与组件映射同级）。 */
 export interface LayoutConfig {
@@ -103,6 +118,8 @@ export function normalizePropKey(key: string, aliases?: Record<string, string>):
 let cached: Registry | null = null
 /** name 归一化 → entry 的查找索引（含 nameAliases 反查）。 */
 let nameIndex: Map<string, RegistryEntry> | null = null
+/** componentId → entry 的查找索引（INSTANCE 优先匹配用）。 */
+const componentIdIndex: Map<string, RegistryEntry> | null = null
 
 /** 构建 name 查找索引：主 name + 所有 nameAliases 都指向同一 entry。 */
 function buildNameIndex(reg: Registry): Map<string, RegistryEntry> {
@@ -113,6 +130,28 @@ function buildNameIndex(reg: Registry): Map<string, RegistryEntry> {
     for (const alias of entry.nameAliases ?? []) idx.set(normalizeName(alias), entry)
   }
   return idx
+}
+
+/** 构建 componentId 查找索引。 */
+function buildComponentIdIndex(reg: Registry): Map<string, RegistryEntry> {
+  const idx = new Map<string, RegistryEntry>()
+  for (const entry of Object.values(reg)) {
+    for (const cid of entry.componentIds ?? []) idx.set(cid, entry)
+  }
+  return idx
+}
+
+/** 惰性取索引（显式 registry 时现建，未显式时用缓存）。 */
+function indexes(registry?: Registry): {
+  byName: Map<string, RegistryEntry>
+  byComponentId: Map<string, RegistryEntry>
+} {
+  const reg = registry ?? cached ?? loadRegistry()
+  const byName = registry ? buildNameIndex(registry) : (nameIndex ?? buildNameIndex(reg))
+  const byComponentId = registry
+    ? buildComponentIdIndex(registry)
+    : (componentIdIndex ?? buildComponentIdIndex(reg))
+  return { byName, byComponentId }
 }
 
 /**
@@ -313,21 +352,33 @@ function evalRule(rule: PropRule, node: RegistryNode, index: Map<string, unknown
 }
 
 /**
- * 按 node.name 归一化查 registry，命中则用 8 规则确定性推导 props。
- * 真实数据验证：componentId 跨文件不稳定，改用 name 归一化匹配。
+ * 按 node.name 查 registry，命中则用 8 规则确定性推导 props。
+ * 匹配收紧（黑盒误命中防护）：
+ * - INSTANCE：优先按 componentId 匹配（ctx.componentId），再按 name；
+ * - FRAME：仅当 entry.matchFrame === true 才允许 name 命中（默认 FRAME 不参与匹配）；
+ * - 其他类型：不参与匹配。
  * @param node 含 name / componentProperties / children / layout 的节点
  * @param registry 显式传入（测试用）；默认调 loadRegistry
+ * @param ctx 节点类型与 componentId 上下文（可选）
  * @returns 命中返回 ResolvedComponent，未命中返回 null
  */
 export function resolveComponent(
   node: RegistryNode,
   registry?: Registry,
+  ctx?: LookupContext,
 ): ResolvedComponent | null {
-  const reg = registry ?? cached ?? loadRegistry()
   if (!node.name) return null
-  // 查表：优先用 nameIndex（含 nameAliases），显式 registry 时走 buildNameIndex
-  const idx = registry ? buildNameIndex(registry) : (nameIndex ?? buildNameIndex(reg))
-  let entry = idx.get(normalizeName(node.name))
+  const { byName, byComponentId } = indexes(registry)
+  const nodeType = ctx?.nodeType ?? 'INSTANCE' // 未提供上下文时按 INSTANCE 语义（name 匹配），保持向后兼容
+
+  let entry: RegistryEntry | undefined
+  if (nodeType === 'INSTANCE') {
+    if (ctx?.componentId) entry = byComponentId.get(ctx.componentId)
+    if (!entry) entry = byName.get(normalizeName(node.name))
+  } else if (nodeType === 'FRAME') {
+    const candidate = byName.get(normalizeName(node.name))
+    if (candidate?.matchFrame) entry = candidate
+  }
   if (!entry) return null
 
   // 构建归一化属性索引（应用 keyAliases 容错）

@@ -33,7 +33,7 @@
 
 - 所有 `dist/` 均不入库（gitignore）。**禁止手改 `dist/`** — 始终 `pnpm build` 重新生成。
 - `apps/mcp` 构建：esbuild 单产物 `dist/index.js`（external `@modelcontextprotocol/sdk` + `zod`，其余含 workspace 包与 CLI 脚本核心全部内联；域工具进程内直接 import 脚本导出的核心函数，无子进程）。
-- npm 发布：`cd apps/mcp && npm publish`（常规 files 模式——源 package.json 即发布身份，`files: ["dist", "README.md"]` 圈定内容）。
+- npm 发布：**不要本地 `npm publish`**。由 GitHub Actions（`.github/workflows/publish-mcp.yml`）在推送 `v*` tag 时自动发布（npm trusted publishing / OIDC，无需本地登录态）。发布流程：改 `apps/mcp/package.json` 版本 → 提交 push → `git tag v<版本> && git push origin v<版本>`。
 - webhook 构建：esbuild 单文件 `dist/server.bundle.js`（createRequire banner）。oauth-server 同型。
 - 完整健康检查：`pnpm --filter easywork-mcp verify`。
 
@@ -48,4 +48,4 @@
 
 - 所有源码为 `.ts`（无 `.js`/`.mjs` 源码文件）。函数签名需写 JSDoc。
 - ESLint + Prettier 必须在提交前通过 — 执行 `pnpm verify` 统一检查。
-- 无 CI、无 GitHub Actions、无 pre-commit hooks。
+- mcp 发版流程见「构建与发布注意事项」：版本号 + tag 触发 CI，本地不 publish。

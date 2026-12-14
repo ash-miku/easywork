@@ -48,7 +48,7 @@ export function getTeambitionCredentials(): TeambitionCredentials {
   }
 }
 
-/** 重置缓存(测试间隔离用)。 */
+/** 重置凭证缓存（测试隔离、登录态变更后调用）。 */
 export function resetSecretsCache(): void {
   cached = undefined
 }

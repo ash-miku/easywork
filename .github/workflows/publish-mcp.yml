@@ -65,7 +65,7 @@ jobs:
             const init = lines.find((m) => m.id === 1)
             const tools = lines.find((m) => m.id === 2)
             if (!init || init.result.serverInfo.name !== 'easywork-mcp') throw new Error('initialize 失败')
-            if (!tools || tools.result.tools.length !== 20) throw new Error('工具数量异常: ' + (tools?.result.tools.length ?? 0))
+            if (!tools || tools.result.tools.length !== 22) throw new Error('工具数量异常: ' + (tools?.result.tools.length ?? 0))
             console.log('smoke ok:', tools.result.tools.length, 'tools')
           "
 
