@@ -2,7 +2,7 @@
 /**
  * easywork-mcp — easywork 研发 MCP server 入口。
  *
- * stdio 传输；7 域 20 个原子工具（teambition / gitlab / review / commit / figma / dingtalk / ops）。
+ * stdio 传输；7 域 21 个原子工具（teambition / gitlab / review / commit / figma / dingtalk / ops）。
  * 工具零流程耦合：每个工具独立可用，流程由宿主 agent 自行编排。
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'

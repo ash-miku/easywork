@@ -2,7 +2,7 @@
 // 拉取指定 MR 的所有评审 threads（过滤系统消息，默认只返回 unresolved）。原子工具：MR iid 显式传参。
 // CLI 调试用法: node getMrThreads.js --mr-iid <iid> [--include-resolved]
 import { getMergeRequestDiscussions, getMergeRequest } from '@easywork/gitlab'
-import { resolveGitlabProjectId } from '../utils/getGitlabProjectId'
+import { resolveOrEncodeGitlabProjectId } from '../utils/getGitlabProjectId'
 import { filterUnresolvedThreads } from '../utils/filterThreads'
 import { fetchGitlabMarkdownImages } from '../utils/gitlabImages'
 import { withImages } from '../utils/imageFetch'
@@ -19,12 +19,14 @@ type Thread = {
  * 拉取指定 MR 的评审 threads 核心函数（可选拉取评论中的截图并返回原生 MCP image blocks）。
  * @param args 入参对象
  * @param args.mrIid MR 的 iid
+ * @param args.projectId 可选的 GitLab 项目 ID 或路径（缺省从当前仓库 git origin 解析）
  * @param args.includeResolved 是否包含已 resolve 的 threads（默认 false）
  * @param args.includeImages 是否拉取评论正文与回复中的内嵌图片（默认 true）
  * @returns { mr, threads, total, unresolved, images? }（含图片时经 MediaResult 返回）
  */
 export async function getMrThreads(args: {
   mrIid: number
+  projectId?: string | number
   includeResolved?: boolean
   includeImages?: boolean
 }): Promise<unknown> {
@@ -34,7 +36,7 @@ export async function getMrThreads(args: {
   const mrIid = Number(args.mrIid)
   const includeResolved = args.includeResolved === true
   const includeImages = args.includeImages !== false
-  const projectId = resolveGitlabProjectId()
+  const projectId = resolveOrEncodeGitlabProjectId(args.projectId)
 
   console.error(`projectId : ${projectId}`)
   console.error(`mrIid    : ${mrIid}`)

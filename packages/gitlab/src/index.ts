@@ -8,6 +8,19 @@ export {
 } from './config'
 export { getMergeMembers } from './getMergeMembers'
 export { getMergeRequest } from './getMergeRequest'
+export {
+  listMergeRequests,
+  encodeProjectId,
+  type ListMergeRequestsOptions,
+  type ListMergeRequestsResult,
+  type ListMergeRequestsDeps,
+  type MergeRequestSummary,
+  type MergeRequestUserSummary,
+  type MergeRequestScope,
+  type MergeRequestState,
+  type MergeRequestOrderBy,
+  type MergeRequestSort,
+} from './listMergeRequests'
 export { getMergeRequestDetail, type MergeRequestDetail } from './getMergeRequestDetail'
 export { getMergeRequestCommits, type MergeRequestCommit } from './getMergeRequestCommits'
 export { createMergeRequest, type CreateMergeRequestPayload } from './createMergeRequest'

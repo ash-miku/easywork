@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process'
+import { encodeProjectId } from '@easywork/gitlab'
 
 /**
  * 从 git origin 解析 GitLab 项目全路径,并 URL 编码为 project_id。
@@ -15,4 +16,17 @@ export const resolveGitlabProjectId = (): string => {
   }
 
   return encodeURIComponent(matched[1])
+}
+
+/**
+ * 优先使用显式传入的 projectId（支持数字 ID 或带 '/' 的项目路径，自动 URL 编码），
+ * 缺省时回退到从当前仓库 git origin 解析。
+ * @param projectId 可选的 GitLab 项目 ID 或项目路径
+ * @returns URL 编码后的 project_id
+ */
+export const resolveOrEncodeGitlabProjectId = (projectId?: string | number): string => {
+  if (projectId !== undefined && String(projectId).trim() !== '') {
+    return encodeProjectId(projectId)
+  }
+  return resolveGitlabProjectId()
 }

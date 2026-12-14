@@ -3,13 +3,15 @@
 // CLI 调试用法: node replyMrThread.js --mr-iid <iid> --discussion-id <did> --body <text> [--resolve] [--branch <name>]
 import { spawnSync } from 'node:child_process'
 import { createMergeRequestNote, resolveDiscussion } from '@easywork/gitlab'
-import { resolveGitlabProjectId } from '../utils/getGitlabProjectId'
+import { resolveOrEncodeGitlabProjectId } from '../utils/getGitlabProjectId'
 import { resolveProjectRoot } from '../utils/projectRoot'
 
 /** 回复 MR thread 入参。 */
 export interface ReplyMrThreadArgs {
   /** MR 的 iid */
   mrIid: number
+  /** 可选的 GitLab 项目 ID 或路径（缺省从当前仓库 git origin 解析） */
+  projectId?: string | number
   /** 目标 discussion 的 id */
   discussionId: string
   /** 评论内容 */
@@ -53,7 +55,7 @@ export async function replyMrThread(args: ReplyMrThreadArgs): Promise<ReplyMrThr
   const body = args.body
   const shouldResolve = args.resolve === true
   const pushBranch = typeof args.branch === 'string' ? args.branch : ''
-  const projectId = resolveGitlabProjectId()
+  const projectId = resolveOrEncodeGitlabProjectId(args.projectId)
 
   // 可选 push：先推送修复代码再回复（git push -u origin <branch>，在用户项目根执行）
   if (pushBranch) {
