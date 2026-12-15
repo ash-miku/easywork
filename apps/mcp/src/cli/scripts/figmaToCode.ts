@@ -14,6 +14,8 @@ import { loadRegistry, loadLayoutConfig, loadTextConfig } from '../utils/figmaRe
 import { simplifyTree, type SimplifiedNode } from '../utils/figmaSimplify'
 import { serializeTree, type SerializeResult } from '../utils/figmaJsxSerializer'
 import { detectRepeatGroups } from '../utils/figmaRepeatDetect'
+import { extractIrFrame } from '../utils/figmaIrExtract'
+import type { FigmaComponentsMap, FigmaComponentSetsMap } from '../utils/figmaIr'
 import { resolveProjectRoot } from '../utils/projectRoot'
 import { fetchImagesBatch, withImages, type ImageMeta } from '../utils/imageFetch'
 
@@ -50,21 +52,26 @@ const FILE_REQUEST_TIMEOUT = 180000
  * @param fileKey Figma fileKey
  * @param nodeId 冒号格式 nodeId（落盘文件名与兜底请求均使用）
  * @param fetcher 请求函数（默认真实 Figma API，测试注入用）
- * @returns document 为节点树根
+ * @returns document 为节点树根；components/componentSets 为 Figma 响应自带的
+ *          组件映射（IR 提取组件事实用，实例改名后仍能反查主组件名）
  */
 export async function loadFigmaNodeTree(
   _input: string,
   fileKey: string,
   nodeId: string,
   fetcher: typeof request = request,
-): Promise<{ document: Record<string, unknown> | undefined }> {
+): Promise<{
+  document: Record<string, unknown> | undefined
+  components?: FigmaComponentsMap
+  componentSets?: FigmaComponentSetsMap
+}> {
   const safeId = nodeId.replace(/:/g, '-')
   const fileName = `${safeId}.figma.json`
 
   const figmaCacheFile = resolve(resolveProjectRoot(), '.yunqudev', 'figma', fileKey, fileName)
   if (existsSync(figmaCacheFile)) {
     process.stderr.write(`从缓存读取：${figmaCacheFile}\n`)
-    return { document: readNodeTreeFile(figmaCacheFile) }
+    return readNodeTreeFile(figmaCacheFile)
   }
 
   // 兜底：缓存不存在才请求 API（大文件超时放大到 3 分钟）
@@ -72,7 +79,16 @@ export async function loadFigmaNodeTree(
   const data = (await fetcher(`/files/${fileKey}/nodes`, {
     query: { ids: nodeId },
     timeout: FILE_REQUEST_TIMEOUT,
-  })) as { nodes?: Record<string, { document?: Record<string, unknown> }> }
+  })) as {
+    nodes?: Record<
+      string,
+      {
+        document?: Record<string, unknown>
+        components?: FigmaComponentsMap
+        componentSets?: FigmaComponentSetsMap
+      }
+    >
+  }
 
   // API 成功后回写缓存，重跑直接读盘不再拉取
   try {
@@ -82,17 +98,36 @@ export async function loadFigmaNodeTree(
   } catch (err) {
     process.stderr.write(`回写缓存失败（非阻断）：${(err as Error).message}\n`)
   }
+  const node = data.nodes ? Object.values(data.nodes)[0] : undefined
   return {
-    document: data.nodes ? Object.values(data.nodes)[0]?.document : undefined,
+    document: node?.document,
+    ...(node?.components ? { components: node.components } : {}),
+    ...(node?.componentSets ? { componentSets: node.componentSets } : {}),
   }
 }
 
-/** 读节点树缓存 JSON，提取 document。 */
-function readNodeTreeFile(file: string): Record<string, unknown> | undefined {
+/** 读节点树缓存 JSON，提取 document 与 components/componentSets（旧缓存无后两者时为 undefined）。 */
+function readNodeTreeFile(file: string): {
+  document: Record<string, unknown> | undefined
+  components?: FigmaComponentsMap
+  componentSets?: FigmaComponentSetsMap
+} {
   const data = JSON.parse(readFileSync(file, 'utf8')) as {
-    nodes?: Record<string, { document?: Record<string, unknown> }>
+    nodes?: Record<
+      string,
+      {
+        document?: Record<string, unknown>
+        components?: FigmaComponentsMap
+        componentSets?: FigmaComponentSetsMap
+      }
+    >
   }
-  return data.nodes ? Object.values(data.nodes)[0]?.document : undefined
+  const node = data.nodes ? Object.values(data.nodes)[0] : undefined
+  return {
+    document: node?.document,
+    ...(node?.components ? { components: node.components } : {}),
+    ...(node?.componentSets ? { componentSets: node.componentSets } : {}),
+  }
 }
 
 /** 递归收集简化树中的所有唯一 Figma imageRef。 */
@@ -147,7 +182,11 @@ export async function figmaToCode(
   process.stderr.write(`正在生成代码：fileKey=${fileKey}, nodeId=${nodeId}...\n`)
 
   // 1. 拿完整节点树：优先读缓存（.yunqudev/figma/<fileKey>/），不存在才请求 API。
-  const { document: root } = await loadFigmaNodeTree(input, fileKey, nodeId, apiFetcher)
+  const {
+    document: root,
+    components,
+    componentSets,
+  } = await loadFigmaNodeTree(input, fileKey, nodeId, apiFetcher)
   if (!root) throw new Error('未找到目标节点')
 
   // 2. 加载 registry + 壳层剔除配置 + 文本组件配置
@@ -257,7 +296,22 @@ export async function figmaToCode(
     }
   }
 
-  // 5. 中间产物落盘——stdout 不稳定可能被截断，通过文件交接给 AI
+  // 5. IR 产物落盘（确定性事实提取，供宿主 agent 做语义选型）：
+  //    `ir-<nodeId>.json`（IR 树）— LLM 结合组件库清单与 _conventions 决策出
+  //    `semantic-<nodeId>.json`（语义树）后，可用 figmaIrRender 渲染回 TSX。
+  let irFile: string | null = null
+  try {
+    const irFrame = extractIrFrame(rootRaw, components, componentSets)
+    if (irFrame) {
+      mkdirSync(outDir, { recursive: true })
+      irFile = resolve(outDir, `ir-${id}.json`)
+      writeFileSync(irFile, JSON.stringify(irFrame, null, 2) + '\n', 'utf8')
+    }
+  } catch (err) {
+    process.stderr.write(`IR 落盘失败（非阻断）：${(err as Error).message}\n`)
+  }
+
+  // 6. 中间产物落盘——stdout 不稳定可能被截断，通过文件交接给 AI
   const repeatGroups = detectRepeatGroups(simplified)
   const meta = {
     figmaName: rootRaw.name,
@@ -277,15 +331,21 @@ export async function figmaToCode(
     process.stderr.write(`中间产物落盘失败（非阻断）：${(err as Error).message}\n`)
   }
 
-  // 6. 输出：落盘成功则返回 .tsx 路径 + 伴随 meta JSON 路径；落盘失败则 fallback 全量返回源码
+  // 7. 输出：落盘成功则返回 .tsx 路径 + 伴随 meta JSON 路径；落盘失败则 fallback 全量返回源码
   const payload = paths
-    ? { tsx: paths.tsx, metaFile: paths.meta, meta }
+    ? {
+        tsx: paths.tsx,
+        metaFile: paths.meta,
+        meta,
+        ...(irFile ? { irFile } : {}),
+      }
     : {
         tsxSource: buildTsxSource(result.imports, result.tsx, componentName),
         componentName,
         imports: result.imports,
         unresolved: result.unresolved,
         meta,
+        ...(irFile ? { irFile } : {}),
       }
 
   if (previewAttachment.length > 0) {

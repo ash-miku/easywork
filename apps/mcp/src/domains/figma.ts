@@ -25,7 +25,7 @@ export function registerFigmaTools(server: McpServer): void {
     'figma_to_code',
     {
       description:
-        'Figma 设计稿转 React 代码（确定性脚本转换，非 AI 生成）：命中的组件转成黑盒 TSX、散装节点转 Flex/原生元素（IMAGE 填充节点还原为 <img> 与真实资源链接而非空 <div>），直接生成完整可运行的 .tsx 文件（import + export default function），单画板时默认拉取目标节点渲染预览图作为原生 MCP 图片块随结果返回。传入节点为画布（CANVAS/SECTION）或含多个画板时按画板拆分，每个画板独立输出 .tsx + meta 并附画板清单；非 FRAME 的顶层子节点（如参考截图）跳过并在结果中列出。返回 { tsx, metaFile, meta } 或拆分时 { frames, outputs, skipped }——meta 内含黑盒节点 childrenSummary（内部文本/子组件/节点总数），可判断是否黑盒掉了大块内容。样式数值请用 figma_inspect 核对，多画板整体效果用 figma_export_image 查看。仅用于设计稿（还原 UI）；Figma 原型文档不适用本工具。',
+        'Figma 设计稿转 React 代码（确定性脚本转换，非 AI 生成）：命中的组件转成黑盒 TSX、散装节点转 Flex/原生元素（IMAGE 填充节点还原为 <img> 与真实资源链接而非空 <div>），直接生成完整可运行的 .tsx 文件（import + export default function），单画板时默认拉取目标节点渲染预览图作为原生 MCP 图片块随结果返回。同时产出 IR（中间表示）落盘 irFile——IR 只含设计事实（几何/尺寸模式/组件身份/重复结构/文本保真），组件选型应以 IR + 项目组件库清单为准做语义决策（产出语义树后再渲染，勿凭 Figma 图层名手写组件）。传入节点为画布（CANVAS/SECTION）或含多个画板时按画板拆分，每个画板独立输出 .tsx + meta 并附画板清单；非 FRAME 的顶层子节点（如参考截图）跳过并在结果中列出。返回 { tsx, metaFile, meta, irFile } 或拆分时 { frames, outputs, skipped }——meta 内含黑盒节点 childrenSummary（内部文本/子组件/节点总数）；unresolved 列出未映射的组件实例（带主组件名），需逐项处理或说明。样式数值请用 figma_inspect 核对，多画板整体效果用 figma_export_image 查看。仅用于设计稿（还原 UI）；Figma 原型文档不适用本工具。',
       inputSchema: {
         url: z.string().describe('Figma 设计稿链接（含 fileKey 和 node-id）'),
         includePreview: z
@@ -41,7 +41,7 @@ export function registerFigmaTools(server: McpServer): void {
     'figma_inspect',
     {
       description:
-        '读取 Figma 设计稿节点的视觉规格：列出画板清单，并把每个画板逐节点输出为文本（相对坐标、尺寸、填充/描边色、圆角、间距、内边距、文字字号/字重/颜色），规格文件落盘并返回路径。适合在 figma_to_code 生成骨架后核对样式数值，或排查设计稿笔误；配合 figma_export_image 看整体效果。',
+        '读取 Figma 设计稿节点的视觉规格：列出画板清单，并把每个画板逐节点输出为文本（相对坐标、尺寸、填充/描边色、圆角、间距、内边距、文字字号/字重/颜色/行高），规格文件落盘并返回路径。组件选型以 figma_to_code 的映射结果或 IR 中的组件事实为准；本工具负责视觉数值核对与设计稿笔误排查；配合 figma_export_image 看整体效果。',
       inputSchema: {
         url: z.string().describe('Figma 设计稿链接（含 fileKey 和 node-id）'),
         frameIds: z

@@ -9,6 +9,11 @@ export interface AddTaskCommentPayload {
   fileTokens?: string[]
   /** 评论 at 成员列表，单次 at 上限 30 */
   mentionUserIds?: string[]
+  /**
+   * 是否通过钉钉私聊提醒被 @ 的成员（仅当 mentionUserIds 非空时生效）。
+   * 文档默认值为 true，但实测应用身份调用下可能不推送，显式传 true 兜底。
+   */
+  isDingtalkPM?: boolean
 }
 
 /**
@@ -36,6 +41,7 @@ export const addTaskComment = async (
       renderMode: payload.renderMode,
       fileTokens: payload.fileTokens,
       mentionUserIds: payload.mentionUserIds,
+      isDingtalkPM: payload.isDingtalkPM,
     },
   })
 }
