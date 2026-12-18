@@ -7,9 +7,11 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { userTokenFile } from './paths'
+import { inSessionScope, snapshotSessionTokens, replaceSessionTokens } from './sessionTokens'
 
-/** 读取 token 文件；不存在或损坏返回 null。 */
+/** 读取 token 文件；不存在或损坏返回 null。HTTP 会话作用域内读会话内存（磁盘零凭据）。 */
 export function readUserTokenFile(): Record<string, unknown> | null {
+  if (inSessionScope()) return snapshotSessionTokens() ?? {}
   const f = userTokenFile()
   if (!existsSync(f)) return null
   try {
@@ -21,8 +23,12 @@ export function readUserTokenFile(): Record<string, unknown> | null {
   return null
 }
 
-/** 写入 token 文件（权限 600；目录不存在自动创建）。 **/
+/** 写入 token 文件（权限 600；目录不存在自动创建）。HTTP 会话作用域内写会话内存。 **/
 export function writeUserTokenFile(data: Record<string, unknown>): void {
+  if (inSessionScope()) {
+    replaceSessionTokens(data)
+    return
+  }
   const f = userTokenFile()
   mkdirSync(dirname(f), { recursive: true })
   writeFileSync(f, JSON.stringify(data, null, 2) + '\n', 'utf8')

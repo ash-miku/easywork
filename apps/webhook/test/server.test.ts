@@ -68,6 +68,7 @@ const app = async (overrides: Partial<ServerDeps> = {}) =>
     teambition: mockTb(),
     store: memStore(),
     log: { info() {}, warn() {}, error() {} },
+    listOpenMrs: async () => [],
     ...overrides,
   })
 
@@ -113,6 +114,23 @@ test('单 ticket 自动流转', async () => {
   assert.equal(body.processed, true)
   assert.equal(body.total, 1)
   assert.equal(body.success, 1)
+  await s.close()
+})
+
+test('聚合门：同短编号还有 open MR → pending 不流转', async () => {
+  const s = await app({
+    listOpenMrs: async () => [{ mrIid: 8, webUrl: 'http://gitlab/other/-/merge_requests/8' }],
+  })
+  const res = await s.inject({
+    method: 'POST',
+    url: '/webhook',
+    headers: { 'x-gitlab-token': 'sec' },
+    body: mergeEvent('fix: LTNQ-1 修复'),
+  })
+  const body = res.json()
+  assert.equal(body.processed, true)
+  assert.equal(body.pending, 1)
+  assert.equal(body.success, 0)
   await s.close()
 })
 

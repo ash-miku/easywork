@@ -1,6 +1,6 @@
 {
   "name": "@easywork/teambition-oauth-server",
-  "version": "0.2.1",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "Teambition OAuth token 兑换服务（无状态，持 APP_SECRET）",
@@ -11,7 +11,8 @@
     "build": "tsx scripts/build.ts",
     "publish:server": "bash deploy/deploy.sh",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "token": "tsx scripts/tokenCli.ts"
   },
   "dependencies": {
     "fastify": "^5.2.1"

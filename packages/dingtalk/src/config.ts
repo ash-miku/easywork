@@ -74,7 +74,10 @@ export async function getDingtalkUserToken(): Promise<DingtalkConfig> {
         }
       }
     } catch {
-      // 刷新失败，用旧 token
+      // 刷新失败，用旧 token；stderr 预警提示重登
+      console.error(
+        '[easywork-dingtalk] token 刷新失败（refresh_token 可能已失效），建议尽快执行 dingtalk_login 重新授权。',
+      )
     }
   }
 

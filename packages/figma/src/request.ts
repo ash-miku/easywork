@@ -30,6 +30,17 @@ export class FigmaApiError extends Error {
   }
 }
 
+/** Figma 权限不足错误（403 Invalid scope），提示用户重新授权升级 scope。 */
+export class FigmaScopeError extends FigmaApiError {
+  constructor(path: string, responseBody: string) {
+    super(403, 'Invalid scope', path, responseBody)
+    this.name = 'FigmaScopeError'
+    this.message =
+      `Figma 权限不足（token 缺少访问 ${path} 所需的 scope）。` +
+      `请调用 figma_login 工具（或 easywork login --figma）重新授权以升级权限。`
+  }
+}
+
 /** 序列化 query 对象为 ?a=b&c=d 字符串（undefined 跳过）。 */
 function buildQuery(query: RequestOptions['query']): string {
   if (!query) return ''
@@ -78,6 +89,10 @@ export const request = async <T = unknown>(path: string, opts: RequestOptions = 
       if (!res.ok) {
         const text = await res.text()
         clearTimeout(timer)
+        // 403 Invalid scope：token 缺少所需 scope（refresh 无法升级，需重新授权）
+        if (res.status === 403 && text.includes('Invalid scope')) {
+          throw new FigmaScopeError(path, text)
+        }
         throw new FigmaApiError(res.status, res.statusText, path, text)
       }
 

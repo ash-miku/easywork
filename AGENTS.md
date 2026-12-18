@@ -6,7 +6,7 @@
 
 - **pnpm workspace**（`pnpm@9.7.0`），Node ≥20，全包 ESM（`"type": "module"`）
 - `packages/{teambition,gitlab,figma,dingtalk}` — API 客户端库：**零运行时依赖、无构建步骤**（发布时被 apps 的 esbuild 内联，不发 npm）
-- `apps/mcp` — `easywork-mcp`：研发 MCP server（stdio，20 个原子工具），发布公共 npm
+- `apps/mcp` — `easywork-mcp`：研发 MCP server（stdio，原子工具集），发布公共 npm
 - `apps/webhook` — Fastify 服务：GitLab MR 合并 → Teambition 状态联动
 - `apps/teambition-oauth-server` — OAuth broker：token 兑换/刷新（MCP login 前置，独立部署）
 
@@ -23,7 +23,7 @@
 
 ## 架构约定（重要）
 
-- **apps/mcp 的工具是原子工具**：每个工具独立可用、显式传参、不依赖任务目录元数据（旧 yq-workflow 的 `.yunqudev/workflow/<tbId>/` 状态机机制已废弃）。唯一的本地工件是项目级 `.yunqudev/reviews/`（review 报告，`review_save_report` 写、`commit_create` 门禁读）。
+- **apps/mcp 的工具是原子工具**：每个工具独立可用、显式传参、不依赖任务目录元数据（旧 yq-workflow 的 `.yunqudev/workflow/<tbId>/` 状态机机制已废弃）。唯一的本地工件是项目级 `.yunqudev/reviews/`（review 报告，agent 写入，`review_check_report` 门禁读取校验）。
 - **工具 description 必须自洽**：纯能力描述 + 相邻工具组合提示；严禁出现「步骤 / auto / 标记 done / progress」等流程状态机术语——流程由宿主 agent 自行编排。
 - **git 命令必须固定在用户项目根执行**（`resolveProjectRoot()`，受 `YQ_PROJECT_ROOT` 注入 + `.git` 向上查找兜底），不得依赖进程 cwd。
 - **CLI 层 stdout 只输出结果**、过程信息走 stderr（MCP 协议占用 stdout；脚本核心函数仅 console.error 过程信息，结果以返回值交给域层）。

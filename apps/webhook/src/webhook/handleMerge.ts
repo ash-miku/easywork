@@ -35,6 +35,8 @@ export interface MergeResult {
   total: number
   success: number
   skipped: number
+  /** 聚合门拦截数：同短编号还有未合并 MR，等待中 */
+  pending: number
   failed: Array<{ tbId: string; reason: string }>
 }
 
@@ -42,6 +44,8 @@ interface ProcessOneResult {
   tbId: string
   ok: boolean
   skipped?: boolean
+  /** 聚合门拦截：等待其余关联 MR 合并 */
+  pending?: boolean
   reason?: string
 }
 
@@ -53,6 +57,8 @@ interface HandleMergeDeps {
   tfsUpdateNote: string
   mrLink: string
   log?: Logger
+  /** 聚合门（可选）：按短编号查全局未合并 MR；返回非空则暂不流转、评论等待清单。缺省不启用（单 MR 合并即流转） */
+  listOpenMrs?: (tbId: string) => Promise<Array<{ mrIid: number; webUrl?: string }>>
 }
 
 /**
@@ -146,16 +152,19 @@ const resolveTarget = async (
 
 /**
  * 处理单个短编号（自动流转模式）：不带 operator 查任务 → 从 executorId 取操作人 → 反查类型 → 流转 + 评论。
- * 如果任务已在目标状态，跳过。
+ * - 任务已在目标状态：跳过（不流转、不评论）
+ * - 聚合门（deps.listOpenMrs 注入时）：同短编号全局还有未合并 MR → 暂不流转，评论等待清单；
+ *   查询失败按无剩余处理（fail-open，不因 GitLab 故障卡住流转）
  */
-const processFlow = async (
-  tbId: string,
-  tb: TeambitionApi,
-  statusNames: StatusNames,
-  statusNamesByProject: Record<string, StatusNames> | undefined,
-  note: string,
-  mrLink: string,
-): Promise<ProcessOneResult> => {
+const processFlow = async (tbId: string, deps: HandleMergeDeps): Promise<ProcessOneResult> => {
+  const {
+    teambition: tb,
+    statusNames,
+    statusNamesByProject,
+    tfsUpdateNote: note,
+    mrLink,
+    log,
+  } = deps
   try {
     const raw = await tb.getTaskDetail(tbId)
     const task = extractTask(raw)
@@ -172,6 +181,33 @@ const processFlow = async (
     }
 
     const op = task.executorId ?? undefined
+
+    // 聚合门：同短编号还有未合并 MR（跨项目，按标题全局搜）时暂不流转，等最后一个合并事件再流转
+    if (deps.listOpenMrs) {
+      let openMrs: Array<{ mrIid: number; webUrl?: string }> = []
+      try {
+        openMrs = await deps.listOpenMrs(tbId)
+      } catch (e) {
+        log?.warn?.('查询关联 open MR 失败，按无剩余处理（fail-open）', {
+          tbId,
+          error: e instanceof Error ? e.message : String(e),
+        })
+      }
+      if (openMrs.length > 0) {
+        const lines = openMrs
+          .map((m) => (m.webUrl ? `- [MR!${m.mrIid}](${m.webUrl})` : `- MR!${m.mrIid}`))
+          .join('\n')
+        await tb.addTaskComment(
+          task.taskId,
+          {
+            content: `${mrLink}已合并；该任务还有 ${openMrs.length} 个关联 MR 待合并，全部合并后自动流转：\n${lines}`,
+            renderMode: 'markdown',
+          },
+          op,
+        )
+        return { tbId, ok: true, pending: true, reason: `等待其余 ${openMrs.length} 个 MR 合并` }
+      }
+    }
 
     // 流转状态
     await tb.updateTaskTfs(
@@ -203,14 +239,15 @@ const processFlow = async (
 /**
  * MR 合并事件主流程：对所有 ticket 统一自动流转状态 + 留评论（带 MR 链接）。
  * - 任务已在目标状态：跳过（不流转、不评论）
+ * - 聚合门（deps.listOpenMrs 注入时）：同短编号还有未合并 MR → 计入 pending，不流转
  * @param tbIds 从 commit title 解析出的 Teambition 短编号数组
- * @param deps teambition 接口 + 状态名映射（含可选项目级覆盖） + 流转说明 + MR 链接 + 日志器
+ * @param deps teambition 接口 + 状态名映射（含可选项目级覆盖） + 流转说明 + MR 链接 + 聚合门 + 日志器
  */
 export const handleMerge = async (tbIds: string[], deps: HandleMergeDeps): Promise<MergeResult> => {
-  const { teambition, statusNames, statusNamesByProject, tfsUpdateNote, mrLink, log } = deps
+  const { log } = deps
 
   if (tbIds.length === 0) {
-    return { total: 0, success: 0, skipped: 0, failed: [] }
+    return { total: 0, success: 0, skipped: 0, pending: 0, failed: [] }
   }
 
   log?.info?.('开始处理合并事件', {
@@ -218,19 +255,16 @@ export const handleMerge = async (tbIds: string[], deps: HandleMergeDeps): Promi
     tbIds,
   })
 
-  const results = await Promise.all(
-    tbIds.map((id) =>
-      processFlow(id, teambition, statusNames, statusNamesByProject, tfsUpdateNote, mrLink),
-    ),
-  )
+  const results = await Promise.all(tbIds.map((id) => processFlow(id, deps)))
 
   const failed = results
     .filter((r) => !r.ok)
     .map(({ tbId, reason }) => ({ tbId, reason: reason ?? '' }))
   return {
     total: tbIds.length,
-    success: results.filter((r) => r.ok && !r.skipped).length,
+    success: results.filter((r) => r.ok && !r.skipped && !r.pending).length,
     skipped: results.filter((r) => r.skipped).length,
+    pending: results.filter((r) => r.pending).length,
     failed,
   }
 }

@@ -2,6 +2,12 @@
 export { easyworkHome, userTokenFile, secretsFile } from './paths'
 export { readUserTokenFile, writeUserTokenFile, updateTokenSection } from './tokenFile'
 export {
+  runWithSessionTokens,
+  inSessionScope,
+  snapshotSessionTokens,
+  replaceSessionTokens,
+} from './sessionTokens'
+export {
   appConfigFile,
   readAppConfig,
   requireAppConfig,

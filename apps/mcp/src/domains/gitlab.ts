@@ -1,11 +1,12 @@
 /**
  * gitlab 域工具（8 个）：登录、成员查询、MR 列表/创建/查询、commit 列表、评审讨论拉取与回复。
- * 核心逻辑直接 import 脚本模块（进程内调用，无子进程）。
+ * 核心逻辑直接 import 脚本模块（进程内调用，无子进程）。支持显式传 projectId 或缺省从当前仓库 git origin 推断。
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { call } from '../toolResult'
-import { loginGitlab } from '../cli/scripts/login-gitlab'
+import { isHttpMode } from '../httpTransport'
+import { loginGitlab, startLoginGitlab, pollLoginGitlab } from '../cli/scripts/login-gitlab'
 import { listMergeMembers } from '../cli/scripts/gitlabMergeMembers'
 import { createGitlabMr, listBranchCommits } from '../cli/scripts/createMr'
 import { getGitlabMrInfo } from '../cli/scripts/getGitlabMR'
@@ -19,24 +20,53 @@ const LOGIN_HINT =
 const PROJECT_ID_DESC =
   '可选：GitLab 项目 ID（如 "54"）或项目路径（如 "execution-platform/package"）；缺省从当前仓库 git origin 定位'
 
+const projectIdSchema = z.string().optional().describe(PROJECT_ID_DESC)
+
+/** gl_login 工具执行：stdio 单步登录；http 返回授权 URL 等第二步确认。 */
+async function runLogin(): Promise<unknown> {
+  if (!isHttpMode()) {
+    return loginGitlab()
+  }
+  const { loginId, authorizeUrl } = await startLoginGitlab()
+  return {
+    loginId,
+    authorizeUrl,
+    next: '请把 authorizeUrl 给用户在浏览器打开完成授权，完成后携带 loginId 再次调用本工具确认登录结果。',
+  }
+}
+
 export function registerGitlabTools(server: McpServer): void {
   server.registerTool(
     'gl_login',
     {
       description:
-        '登录 GitLab（OAuth）：自动打开浏览器完成授权，登录态写入 ~/.easywork/user-token.json（全局共享、自动刷新）。任何 gl_* 工具返回鉴权失败时调用本工具。',
-      inputSchema: {},
+        '登录 GitLab（OAuth）：stdio 下自动打开浏览器完成授权；http 下返回 authorizeUrl（转交用户打开），完成后携带返回的 loginId 再次调用本工具确认。任何 gl_* 工具返回鉴权失败时调用本工具。',
+      inputSchema: {
+        loginId: z
+          .string()
+          .optional()
+          .describe('两步式登录：第一步返回的 loginId（第二步确认时携带）'),
+      },
     },
-    async () => call(() => loginGitlab()),
+    async ({ loginId }) =>
+      call(async () => {
+        if (typeof loginId === 'string') {
+          if (!isHttpMode()) {
+            throw new Error('stdio 模式不支持两步式登录：请不带 loginId 直接调用 gl_login')
+          }
+          return pollLoginGitlab(loginId)
+        }
+        return runLogin()
+      }),
   )
 
   server.registerTool(
     'gl_merge_members',
     {
-      description: `列出当前 GitLab 项目（按 origin remote 定位）有 MR 合并权限的成员，含 id/name/username。创建 MR 前调用本工具，让用户从列表选定评审人，其 id 传给 gl_create_mr 的 assigneeId。${LOGIN_HINT}`,
-      inputSchema: {},
+      description: `列出指定 GitLab 项目有 MR 合并权限的成员，含 id/name/username。其 id 可传给 gl_create_mr 的 assigneeId。${LOGIN_HINT}`,
+      inputSchema: { projectId: projectIdSchema },
     },
-    async () => call(() => listMergeMembers()),
+    async ({ projectId }) => call(() => listMergeMembers(projectId)),
   )
 
   server.registerTool(
@@ -81,29 +111,33 @@ export function registerGitlabTools(server: McpServer): void {
   server.registerTool(
     'gl_create_mr',
     {
-      description: `push 源分支并在当前 GitLab 项目创建 Merge Request。返回完整 MR JSON（iid、web_url 等，后续 gl_mr_threads / gl_reply_thread 用 iid 锚定）。title/description 缺省取最新一条 commit 的 subject/body；多 commit 场景建议先用 gl_list_commits 汇总后显式传入。评审人 id 用 gl_merge_members 查询。${LOGIN_HINT}`,
+      description: `在指定 GitLab 项目创建 Merge Request（不执行 git push，请自行推送源分支）。返回完整 MR JSON（iid、web_url 等，后续 gl_get_mr / gl_mr_threads / gl_reply_thread 用 iid 锁定）。title 由调用方按 commit 内容组装；评审人 id 用 gl_merge_members 查询。**标题必须包含全部关联 Teambition 任务短编号**（如 'LTNQ-1234 修复登录白屏'；一次修复多个任务时空格分隔，如 'LTNQ-1 LTNQ-2 修复xxx'）——MR 合并后 webhook 按标题短编号自动流转对应任务状态。${LOGIN_HINT}`,
       inputSchema: {
-        sourceBranch: z.string().optional().describe('源分支（缺省为当前分支）'),
+        projectId: projectIdSchema,
+        sourceBranch: z.string().describe('源分支（需已推送到远程）'),
         targetBranch: z.string().describe('目标分支（如 release-x.y.z / master）'),
         assigneeId: z.number().describe('评审人用户 id（gl_merge_members 查询）'),
-        title: z.string().optional().describe('MR 标题（缺省取最新 commit subject）'),
-        description: z.string().optional().describe('MR 描述（缺省取最新 commit body）'),
-        noPush: z.boolean().optional().describe('跳过 git push（分支已推送时用）'),
+        title: z
+          .string()
+          .describe(
+            'MR 标题：须含全部关联任务短编号（多个空格分隔，如 LTNQ-1 LTNQ-2 修复xxx），合并后按标题自动流转任务',
+          ),
+        description: z.string().optional().describe('MR 描述（可选）'),
       },
     },
-    async ({ sourceBranch, targetBranch, assigneeId, title, description, noPush }) =>
+    async ({ projectId, sourceBranch, targetBranch, assigneeId, title, description }) =>
       call(() =>
-        createGitlabMr({ targetBranch, assigneeId, sourceBranch, title, description, noPush }),
+        createGitlabMr({ projectId, targetBranch, assigneeId, sourceBranch, title, description }),
       ),
   )
 
   server.registerTool(
     'gl_get_mr',
     {
-      description: `按 iid 查询 GitLab 项目的 Merge Request 详情（状态、分支、描述、web_url 等；默认拉取描述中的内嵌图片作为原生 MCP 图片块返回）。可传 projectId 跨项目查询，缺省按当前仓库 origin 定位。${LOGIN_HINT}`,
+      description: `按 iid 查询 GitLab 项目的 Merge Request 详情（状态、分支、评审人、描述、web_url 等；默认拉取描述中的内嵌图片作为原生 MCP 图片块返回）。可传 projectId 跨项目查询，缺省按当前仓库 origin 定位。${LOGIN_HINT}`,
       inputSchema: {
+        projectId: projectIdSchema,
         mrIid: z.number().describe('MR 的 iid（项目内编号，非全局 id）'),
-        projectId: z.string().optional().describe(PROJECT_ID_DESC),
         includeImages: z
           .boolean()
           .optional()
@@ -118,21 +152,24 @@ export function registerGitlabTools(server: McpServer): void {
     'gl_list_commits',
     {
       description:
-        '列出当前分支相对目标分支的全部 commit（每条含 subject/body，按时间正序）。生成 MR 标题/描述、或汇总多个 commit 成一份 MR 总纲时调用。',
+        '列出指定项目源分支相对目标分支的全部 commit（每条含 subject/body，按时间正序）。生成 MR 标题/描述、或汇总多个 commit 成一份 MR 总纲时调用。',
       inputSchema: {
+        projectId: projectIdSchema,
+        sourceBranch: z.string().describe('源分支'),
         targetBranch: z.string().describe('目标分支（如 release-x.y.z）'),
       },
     },
-    async ({ targetBranch }) => call(() => listBranchCommits(targetBranch)),
+    async ({ projectId, sourceBranch, targetBranch }) =>
+      call(() => listBranchCommits(projectId, sourceBranch, targetBranch)),
   )
 
   server.registerTool(
     'gl_mr_threads',
     {
-      description: `拉取指定 MR 的评审讨论 threads（已过滤系统消息，默认只返回未 resolved 的，并默认拉取评审评论里的截图以原生 MCP 图片块返回）。可传 projectId 跨项目拉取，缺省按当前仓库 origin 定位。处理 MR 评审意见时先用本工具拉取，再逐条用 gl_reply_thread 回复。${LOGIN_HINT}`,
+      description: `拉取指定 MR 的评审讨论 threads（已过滤系统消息，默认只返回未 resolved 的，每条含 discussion_id/author/body/file/line，并默认拉取评审评论里的截图以原生 MCP 图片块返回）。可传 projectId 跨项目拉取，缺省按当前仓库 origin 定位。处理 MR 评审意见时先用本工具拉取，再逐条用 gl_reply_thread 回复。${LOGIN_HINT}`,
       inputSchema: {
+        projectId: projectIdSchema,
         mrIid: z.number().describe('MR 的 iid'),
-        projectId: z.string().optional().describe(PROJECT_ID_DESC),
         includeResolved: z
           .boolean()
           .optional()
@@ -150,20 +187,16 @@ export function registerGitlabTools(server: McpServer): void {
   server.registerTool(
     'gl_reply_thread',
     {
-      description: `在指定 MR discussion thread 下回复评论，可选同时 resolve 该讨论。可传 projectId 跨项目回复，缺省按当前仓库 origin 定位。回复修复类评审意见时可先 push 分支（branch 传当前分支名）再回复。${LOGIN_HINT}`,
+      description: `在指定 MR discussion thread 下回复评论，可选同时 resolve 该讨论。可传 projectId 跨项目回复，缺省按当前仓库 origin 定位。返回 discussion_id/note_id/resolved。${LOGIN_HINT}`,
       inputSchema: {
+        projectId: projectIdSchema,
         mrIid: z.number().describe('MR 的 iid'),
-        projectId: z.string().optional().describe(PROJECT_ID_DESC),
         discussionId: z.string().describe('讨论 id（gl_mr_threads 返回的 discussion id）'),
         body: z.string().describe('回复正文（说明如何处理该评审意见）'),
         resolve: z.boolean().optional().describe('回复后 resolve 该讨论（默认 true）'),
-        branch: z
-          .string()
-          .optional()
-          .describe('回复前先 push 的分支名（修复代码后用，缺省不 push）'),
       },
     },
-    async ({ mrIid, projectId, discussionId, body, resolve, branch }) =>
-      call(() => replyMrThread({ mrIid, projectId, discussionId, body, resolve, branch })),
+    async ({ mrIid, projectId, discussionId, body, resolve }) =>
+      call(() => replyMrThread({ mrIid, projectId, discussionId, body, resolve })),
   )
 }

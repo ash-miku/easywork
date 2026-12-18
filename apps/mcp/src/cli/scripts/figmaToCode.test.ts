@@ -6,20 +6,33 @@ import { join } from 'node:path'
 import {
   parseFigmaUrl,
   extractNodeIdFromHash,
-  dumpFigmaArtifacts,
   buildTsxSource,
   toComponentName,
   loadFigmaNodeTree,
   shouldSplitFrames,
   figmaToCode,
 } from './figmaToCode'
-import { simplifyTree, type SimplifiedNode } from '../utils/figmaSimplify'
-import { serializeTree, type SerializeResult } from '../utils/figmaJsxSerializer'
+import { simplifyTree } from '../utils/figmaSimplify'
+import { serializeTree } from '../utils/figmaJsxSerializer'
 import { isMediaResult } from '../utils/imageFetch'
+import type { request } from '@easywork/figma'
 
-type FigmaRequestFn = (typeof import('@easywork/figma'))['request']
+type FigmaRequestFn = typeof request
 
-const NODE_TREE = { nodes: { '10:20': { document: { id: '10:20', name: 'n', type: 'FRAME' } } } }
+const NODE_TREE = {
+  version: 'v1',
+  lastModified: '2026-01-01T00:00:00Z',
+  nodes: { '10:20': { document: { id: '10:20', name: 'n', type: 'FRAME' } } },
+}
+
+/** 构造 mock fetcher：/nodes 返回 NODE_TREE，/meta 返回非原型文件夹。 */
+function designFetcher(seen?: { paths: string[] }): FigmaRequestFn {
+  return (async (path: string) => {
+    seen?.paths.push(path)
+    if (path === `/meta` || path.includes('/meta')) return { file: { folder_name: '设计稿' } }
+    return NODE_TREE
+  }) as unknown as FigmaRequestFn
+}
 
 /** 构造带 .git 的临时项目根，并设 YQ_PROJECT_ROOT；返回 [root, 还原函数]。 */
 function withProjectRoot(): [string, () => void] {
@@ -71,69 +84,6 @@ test('parseFigmaUrl 非 design 路径抛错', () => {
   )
 })
 
-test('dumpFigmaArtifacts 落盘 figma-tree / figma-code.tsx / figma-meta 到 figma-out/，返回路径', () => {
-  const taskDir = mkdtempSync(join(tmpdir(), 'figma-dump-'))
-  const nodeId = '781:21071'
-  const simplified: SimplifiedNode = {
-    id: '781:21071',
-    name: '测试节点',
-    type: 'CANVAS',
-  }
-  const code: SerializeResult = {
-    tsx: '<div>hi</div>',
-    imports: ["import { Flex } from 'antd'"],
-    unresolved: [],
-  }
-  const meta = { figmaName: '测试节点' }
-
-  const { tsxArtifact, metaArtifact, treeArtifact } = dumpFigmaArtifacts(
-    taskDir,
-    nodeId,
-    simplified,
-    code,
-    meta,
-    'TestNode',
-  )
-
-  assert.equal(tsxArtifact, join(taskDir, 'figma-out', 'figma-code-781-21071.tsx'))
-  assert.equal(metaArtifact, join(taskDir, 'figma-out', 'figma-meta-781-21071.json'))
-  assert.equal(treeArtifact, join(taskDir, 'figma-out', 'figma-tree-781-21071.json'))
-  assert.ok(existsSync(treeArtifact), `应存在 ${treeArtifact}`)
-  assert.ok(existsSync(tsxArtifact), `应存在 ${tsxArtifact}`)
-  assert.ok(existsSync(metaArtifact), `应存在 ${metaArtifact}`)
-  assert.deepEqual(JSON.parse(readFileSync(treeArtifact, 'utf8')), simplified)
-  const tsxContent = readFileSync(tsxArtifact, 'utf8')
-  assert.match(tsxContent, /import \{ Flex \} from 'antd'/)
-  assert.match(tsxContent, /export default function TestNode\(\)/)
-  assert.match(tsxContent, /<div>hi<\/div>/)
-  const metaJson = JSON.parse(readFileSync(metaArtifact, 'utf8')) as Record<string, unknown>
-  assert.equal(metaJson.componentName, 'TestNode')
-  assert.deepEqual(metaJson.unresolved, [])
-  assert.deepEqual(metaJson.meta, meta)
-})
-
-test('dumpFigmaArtifacts 多设计稿按 nodeId 区分不覆盖', () => {
-  const taskDir = mkdtempSync(join(tmpdir(), 'figma-dump-'))
-  const a: SimplifiedNode = { id: '1:1', name: 'A', type: 'FRAME' }
-  const b: SimplifiedNode = { id: '2:2', name: 'B', type: 'FRAME' }
-  const code: SerializeResult = { tsx: '<div />', imports: [], unresolved: [] }
-
-  dumpFigmaArtifacts(taskDir, '1:1', a, code, {}, 'CompA')
-  dumpFigmaArtifacts(taskDir, '2:2', b, code, {}, 'CompB')
-
-  const treeA = JSON.parse(
-    readFileSync(join(taskDir, 'figma-out', 'figma-tree-1-1.json'), 'utf8'),
-  ) as SimplifiedNode
-  const treeB = JSON.parse(
-    readFileSync(join(taskDir, 'figma-out', 'figma-tree-2-2.json'), 'utf8'),
-  ) as SimplifiedNode
-  assert.equal(treeA.name, 'A')
-  assert.equal(treeB.name, 'B')
-  // tsx 文件同样按 nodeId 区分
-  assert.ok(existsSync(join(taskDir, 'figma-out', 'figma-code-1-1.tsx')))
-  assert.ok(existsSync(join(taskDir, 'figma-out', 'figma-code-2-2.tsx')))
-})
-
 test('toComponentName 把节点名转 PascalCase，过滤非法字符，空名/数字开头回退', () => {
   assert.equal(toComponentName('Detail Panel', '1-1'), 'DetailPanel')
   assert.equal(toComponentName('task-detail', '1-1'), 'TaskDetail')
@@ -156,34 +106,53 @@ test('buildTsxSource 无 import 时省略头部，空 tsx 兜底 TODO 注释', (
   assert.match(src, /TODO: 根节点无可见内容/)
 })
 
-test('loadFigmaNodeTree 旧任务目录缓存不再读取（废弃），走 API 兜底', async () => {
+test('loadFigmaNodeTree 旧任务目录/旧文件名缓存不再读取（作废），走 API 兜底', async () => {
   const [root, restore] = withProjectRoot()
   try {
-    const taskDir = join(root, '.yunqudev', 'workflow', 't1')
-    mkdirSync(join(taskDir, '.meta', 'figma'), { recursive: true })
-    writeFileSync(join(taskDir, '.meta', 'figma', '10-20.figma.json'), JSON.stringify(NODE_TREE))
+    const legacyFile = join(root, '.yunqudev', 'figma', 'fileA', '10-20.figma.json')
+    mkdirSync(join(legacyFile, '..'), { recursive: true })
+    writeFileSync(
+      legacyFile,
+      JSON.stringify({ nodes: { '10:20': { document: { id: '10:20', name: 'legacy' } } } }),
+    )
 
-    const fetcher = (async () => NODE_TREE) as unknown as FigmaRequestFn
     const r = await loadFigmaNodeTree(
       'https://www.figma.com/design/fileA/P?node-id=10-20',
       'fileA',
       '10:20',
-      fetcher,
+      designFetcher(),
     )
     assert.equal((r.document as { name?: string })?.name, 'n')
-    // 新缓存回写生效
-    assert.ok(existsSync(join(root, '.yunqudev', 'figma', 'fileA', '10-20.figma.json')))
+    // 新缓存位置生效
+    assert.ok(existsSync(join(root, '.yunqudev', 'figma', 'fileA', '10-20', 'tree.json')))
   } finally {
     restore()
   }
 })
 
-test('loadFigmaNodeTree 缓存 .yunqudev/figma/<fileKey>/ 命中，不请求 API', async () => {
+test('loadFigmaNodeTree 缓存命中（tree + file-meta 版本一致）不请求 API', async () => {
   const [root, restore] = withProjectRoot()
   try {
-    const cacheFile = join(root, '.yunqudev', 'figma', 'fileA', '10-20.figma.json')
-    mkdirSync(join(cacheFile, '..'), { recursive: true })
-    writeFileSync(cacheFile, JSON.stringify(NODE_TREE))
+    const treeFile = join(root, '.yunqudev', 'figma', 'fileA', '10-20', 'tree.json')
+    mkdirSync(join(treeFile, '..'), { recursive: true })
+    writeFileSync(
+      treeFile,
+      JSON.stringify({
+        version: 'v1',
+        lastModified: '2026-01-01T00:00:00Z',
+        data: NODE_TREE,
+      }),
+    )
+    const metaFile = join(root, '.yunqudev', 'figma', 'fileA', 'file-meta.json')
+    writeFileSync(
+      metaFile,
+      JSON.stringify({
+        folderName: '设计稿',
+        version: 'v1',
+        lastModified: '2026-01-01T00:00:00Z',
+        fetchedAt: Date.now(),
+      }),
+    )
 
     const failFetcher = (() => {
       throw new Error('不应请求 API')
@@ -195,18 +164,19 @@ test('loadFigmaNodeTree 缓存 .yunqudev/figma/<fileKey>/ 命中，不请求 API
       failFetcher,
     )
     assert.equal((r.document as { name?: string })?.name, 'n')
+    assert.equal(r.components, undefined)
   } finally {
     restore()
   }
 })
 
-test('loadFigmaNodeTree 兜底 API：请求后回写新缓存 .yunqudev/figma/<fileKey>/', async () => {
+test('loadFigmaNodeTree 缓存缺失：请求 /nodes + /meta，回写两份缓存', async () => {
   const [root, restore] = withProjectRoot()
   try {
-    const seen: { path?: string; timeout?: number } = {}
-    const fetcher = (async (path: string, opts?: { timeout?: number }) => {
-      seen.path = path
-      seen.timeout = opts?.timeout
+    const seen: string[] = []
+    const fetcher = (async (path: string) => {
+      seen.push(path)
+      if (path.includes('/meta')) return { file: { folder_name: '设计稿' } }
       return NODE_TREE
     }) as unknown as FigmaRequestFn
 
@@ -216,12 +186,39 @@ test('loadFigmaNodeTree 兜底 API：请求后回写新缓存 .yunqudev/figma/<f
       '10:20',
       fetcher,
     )
-    assert.equal(seen.path, '/files/fileA/nodes')
-    assert.equal(seen.timeout, 180000)
-    const cacheFile = join(root, '.yunqudev', 'figma', 'fileA', '10-20.figma.json')
+    assert.ok(seen.includes('/files/fileA/nodes'), seen.join(','))
+    assert.ok(seen.includes('/files/fileA/meta'), seen.join(','))
+    const cacheFile = join(root, '.yunqudev', 'figma', 'fileA', '10-20', 'tree.json')
     assert.ok(existsSync(cacheFile), `应回写缓存 ${cacheFile}`)
-    assert.deepEqual(JSON.parse(readFileSync(cacheFile, 'utf8')), NODE_TREE)
+    const cached = JSON.parse(readFileSync(cacheFile, 'utf8')) as { version?: string }
+    assert.equal(cached.version, 'v1')
     assert.equal((r.document as { name?: string })?.name, 'n')
+    assert.equal(
+      (await import('../utils/figmaCache')).readFileMetaCache('fileA')?.folderName,
+      '设计稿',
+    )
+  } finally {
+    restore()
+  }
+})
+
+test('loadFigmaNodeTree 原型文件夹硬拦截抛错', async () => {
+  const [, restore] = withProjectRoot()
+  try {
+    const fetcher = (async (path: string) => {
+      if (path.includes('/meta')) return { file: { folder_name: 'QueryX-原型' } }
+      return NODE_TREE
+    }) as unknown as FigmaRequestFn
+    await assert.rejects(
+      () =>
+        loadFigmaNodeTree(
+          'https://www.figma.com/design/fileA/P?node-id=10-20',
+          'fileA',
+          '10:20',
+          fetcher,
+        ),
+      /属于原型.*figma_analyze/,
+    )
   } finally {
     restore()
   }
@@ -230,13 +227,55 @@ test('loadFigmaNodeTree 兜底 API：请求后回写新缓存 .yunqudev/figma/<f
 test('loadFigmaNodeTree 无缓存时兜底 API 并返回 document', async () => {
   const [, restore] = withProjectRoot()
   try {
-    const fetcher = (async () => NODE_TREE) as unknown as FigmaRequestFn
+    const r = await loadFigmaNodeTree(
+      'https://www.figma.com/design/fileA/P?node-id=10-20',
+      'fileA',
+      '10:20',
+      designFetcher(),
+    )
+    assert.equal((r.document as { name?: string })?.name, 'n')
+  } finally {
+    restore()
+  }
+})
+
+test('loadFigmaNodeTree TTL 过期：版本自洽但 meta 超信任窗口 → 拉核 API', async () => {
+  const [root, restore] = withProjectRoot()
+  try {
+    const treeFile = join(root, '.yunqudev', 'figma', 'fileA', '10-20', 'tree.json')
+    mkdirSync(join(treeFile, '..'), { recursive: true })
+    writeFileSync(
+      treeFile,
+      JSON.stringify({
+        version: 'v1',
+        lastModified: '2026-01-01T00:00:00Z',
+        data: NODE_TREE,
+      }),
+    )
+    // 版本互相一致但 fetchedAt 已过 TTL 窗口
+    writeFileSync(
+      join(root, '.yunqudev', 'figma', 'fileA', 'file-meta.json'),
+      JSON.stringify({
+        folderName: '设计稿',
+        version: 'v1',
+        lastModified: '2026-01-01T00:00:00Z',
+        fetchedAt: Date.now() - 60 * 60 * 1000 - 1000,
+      }),
+    )
+
+    let called = 0
+    const fetcher = (async (path: string) => {
+      called++
+      if (path.includes('/meta')) return { file: { folder_name: '设计稿' } }
+      return NODE_TREE
+    }) as unknown as FigmaRequestFn
     const r = await loadFigmaNodeTree(
       'https://www.figma.com/design/fileA/P?node-id=10-20',
       'fileA',
       '10:20',
       fetcher,
     )
+    assert.equal(called > 0, true) // 必须核过 API
     assert.equal((r.document as { name?: string })?.name, 'n')
   } finally {
     restore()
@@ -272,8 +311,13 @@ test('figmaToCode 默认拉取预览图与 IMAGE 资源，返回 MediaResult', a
   try {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00])
     const apiFetcher = (async (path: string) => {
+      if (path === '/files/fileA/meta') {
+        return { file: { folder_name: '设计稿' } }
+      }
       if (path === '/files/fileA/nodes') {
         return {
+          version: 'v1',
+          lastModified: '2026-01-01T00:00:00Z',
           nodes: {
             '10:20': {
               document: {
@@ -314,8 +358,7 @@ test('figmaToCode 默认拉取预览图与 IMAGE 资源，返回 MediaResult', a
       assert.equal(res.images.length, 1)
       assert.equal(res.images[0]!.mimeType, 'image/png')
       const data = res.data as { tsx: string; meta: { imageAssets?: Record<string, string> } }
-      assert.ok(existsSync(data.tsx))
-      assert.match(readFileSync(data.tsx, 'utf8'), /<img src="https:\/\/figma\.test\/hero\.png"/)
+      assert.match(data.tsx, /<img src="https:\/\/figma\.test\/hero\.png"/)
       assert.equal(data.meta.imageAssets?.['ref-hero'], 'https://figma.test/hero.png')
     }
   } finally {
@@ -379,9 +422,26 @@ test('figmaToCode 画板拆分：CANVAS 拆成逐画板 tsx + meta，RECTANGLE �
         },
       ],
     }
-    const cacheFile = join(root, '.yunqudev', 'figma', 'fileA', '10-20.figma.json')
+    const cacheFile = join(root, '.yunqudev', 'figma', 'fileA', '10-20', 'tree.json')
     mkdirSync(join(cacheFile, '..'), { recursive: true })
-    writeFileSync(cacheFile, JSON.stringify({ nodes: { '10:20': { document: canvas } } }))
+    writeFileSync(
+      cacheFile,
+      JSON.stringify({
+        version: 'v1',
+        lastModified: '2026-01-01T00:00:00Z',
+        data: { nodes: { '10:20': { document: canvas } } },
+      }),
+    )
+    const metaFile = join(root, '.yunqudev', 'figma', 'fileA', 'file-meta.json')
+    writeFileSync(
+      metaFile,
+      JSON.stringify({
+        folderName: '设计稿',
+        version: 'v1',
+        lastModified: '2026-01-01T00:00:00Z',
+        fetchedAt: Date.now(),
+      }),
+    )
 
     const failFetcher = (() => {
       throw new Error('不应请求 API')
@@ -394,7 +454,7 @@ test('figmaToCode 画板拆分：CANVAS 拆成逐画板 tsx + meta，RECTANGLE �
     )
     const r = (await figmaToCode('https://www.figma.com/design/fileA/P?node-id=10-20')) as {
       frames: { id: string; name: string }[]
-      outputs: { frameId: string; tsx: string; metaFile: string }[]
+      outputs: { frameId: string; tsx: string; meta: { componentName: string } }[]
       skipped?: { id: string; type: string }[]
     }
     assert.deepEqual(
@@ -403,13 +463,65 @@ test('figmaToCode 画板拆分：CANVAS 拆成逐画板 tsx + meta，RECTANGLE �
     )
     assert.equal(r.outputs.length, 2)
     assert.equal(r.skipped?.[0]?.type, 'RECTANGLE')
-    // 逐画板产物落盘
-    const outDir = join(root, '.yunqudev', 'figma', 'fileA', 'code')
-    assert.ok(existsSync(join(outDir, 'figma-code-f1.tsx')))
-    assert.ok(existsSync(join(outDir, 'figma-meta-f1.json')))
-    assert.ok(existsSync(join(outDir, 'figma-code-f2.tsx')))
-    const tsx = readFileSync(join(outDir, 'figma-code-f1.tsx'), 'utf8')
-    assert.match(tsx, /export default function ListView\(\)/)
+    // 逐画板产物以内容返回，不落盘
+    assert.equal(r.outputs[0]!.frameId, 'f1')
+    assert.match(r.outputs[0]!.tsx, /export default function ListView\(\)/)
+    assert.match(r.outputs[0]!.tsx, /数据治理概览/)
+    assert.equal(r.outputs[0]!.meta.componentName, 'ListView')
+  } finally {
+    restore()
+  }
+})
+
+test('figmaToCode 单画板：返回 { tsx, meta, ir } 内容', async () => {
+  const [root, restore] = withProjectRoot()
+  try {
+    const frame = {
+      id: '10:20',
+      name: 'Detail View',
+      type: 'FRAME',
+      absoluteBoundingBox: { x: 0, y: 0, width: 400, height: 300 },
+      children: [
+        {
+          id: 't1',
+          name: '标题',
+          type: 'TEXT',
+          characters: '数据治理概览',
+          absoluteBoundingBox: { x: 10, y: 10, width: 100, height: 20 },
+        },
+      ],
+    }
+    const cacheFile = join(root, '.yunqudev', 'figma', 'fileB', '10-20', 'tree.json')
+    mkdirSync(join(cacheFile, '..'), { recursive: true })
+    writeFileSync(
+      cacheFile,
+      JSON.stringify({
+        version: 'v1',
+        lastModified: '2026-01-01T00:00:00Z',
+        data: { nodes: { '10:20': { document: frame } } },
+      }),
+    )
+    writeFileSync(
+      join(root, '.yunqudev', 'figma', 'fileB', 'file-meta.json'),
+      JSON.stringify({
+        folderName: '设计稿',
+        version: 'v1',
+        lastModified: '2026-01-01T00:00:00Z',
+        fetchedAt: Date.now(),
+      }),
+    )
+    const r = (await figmaToCode('https://www.figma.com/design/fileB/P?node-id=10-20', {
+      includePreview: false,
+    })) as {
+      tsx: string
+      meta: { componentName: string; resolvedNodes: number; repeatGroups?: unknown }
+      ir?: unknown
+    }
+    assert.match(r.tsx, /export default function DetailView\(\)/)
+    assert.match(r.tsx, /数据治理概览/)
+    assert.equal(r.meta.componentName, 'DetailView')
+    assert.equal('metaFile' in r, false)
+    assert.equal('tsxSource' in r, false)
   } finally {
     restore()
   }

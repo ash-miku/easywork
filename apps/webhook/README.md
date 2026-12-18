@@ -7,6 +7,7 @@ GitLab MR 合并 → Teambition 任务状态联动服务。
 - 监听 GitLab Merge Request 合并事件
 - 从 MR 标题提取 Teambition 短编号（如 `LTNQ-1234`）
 - 自动按任务类型（缺陷/任务）流转到对应状态
+- **聚合门**：同一短编号在多个仓库各有 MR 时（前端/后端/parsers 修同一批缺陷），按标题全局搜索未合并 MR——还有 open MR 就只评论等待清单、暂不流转，全部合并后才流转（GitLab 查询失败按无剩余处理，不阻塞流转）
 - 从任务 `executorId` 自动获取操作人身份
 - 幂等处理（相同 MR 不会重复流转）
 

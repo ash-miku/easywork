@@ -23,5 +23,12 @@ const options: BuildOptions = {
 
 await build(options)
 
+// tokenCli（人员 token 发放/吊销）打包进镜像，服务器上 docker exec 使用
+await build({
+  ...options,
+  entryPoints: [join(ROOT, 'scripts', 'tokenCli.ts')],
+  outfile: join(DIST, 'tokenCli.js'),
+})
+
 mkdirSync(DIST, { recursive: true })
 writeFileSync(join(DIST, 'package.json'), JSON.stringify({ type: 'module' }, null, 2) + '\n')

@@ -36,12 +36,3 @@ export function resolveWorkflowRoot(start: string = process.cwd()): string {
 export function resolveCacheDir(start: string = process.cwd()): string {
   return join(resolveProjectRoot(start), '.yunqudev', 'cache')
 }
-
-/**
- * 项目级 review 报告目录：<项目根>/.yunqudev/reviews。
- * review_save_report 落盘于此，commit_create / review_check_gate 从此读取最新报告。
- * @param start 起点目录（默认 process.cwd()）
- */
-export function resolveReviewsDir(start: string = process.cwd()): string {
-  return join(resolveProjectRoot(start), '.yunqudev', 'reviews')
-}

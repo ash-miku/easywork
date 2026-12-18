@@ -191,3 +191,26 @@ export async function getCorpAccessToken(
   if (!data.access_token) throw new Error('获取钉钉企业 token 失败：响应缺少 access_token')
   return { accessToken: data.access_token, expireIn: data.expires_in ?? 7200 }
 }
+
+/**
+ * 用钉钉用户 accessToken 拉当前用户信息（授权页钉钉扫码登录的身份源）。
+ * @returns { nick, unionId, corpId? }——nick 作为接入身份名，corpId 供企业校验
+ */
+export async function fetchDingtalkUserInfo(
+  accessToken: string,
+): Promise<{ nick: string; unionId: string; corpId?: string }> {
+  const res = await fetch('https://api.dingtalk.com/v1.0/contact/users/me', {
+    headers: { 'x-acs-dingtalk-access-token': accessToken },
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(`获取钉钉用户信息失败：${res.status} ${res.statusText} - ${text}`)
+  }
+  const data: unknown = await res.json()
+  if (typeof data !== 'object' || data === null) throw new Error('获取钉钉用户信息失败：响应异常')
+  const nick = 'nick' in data && typeof data.nick === 'string' ? data.nick : ''
+  const unionId = 'unionId' in data && typeof data.unionId === 'string' ? data.unionId : ''
+  const corpId = 'corpId' in data && typeof data.corpId === 'string' ? data.corpId : undefined
+  if (!nick || !unionId) throw new Error('获取钉钉用户信息失败：缺少 nick/unionId')
+  return { nick, unionId, corpId }
+}

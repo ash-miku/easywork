@@ -6,6 +6,7 @@ import { verifyToken } from './webhook/verifyToken'
 import { isMergeEvent } from './webhook/isMergeEvent'
 import { parseTbIds } from './webhook/parseTbIds'
 import { handleMerge } from './webhook/handleMerge'
+import { listOpenMrsByTbId } from './webhook/openMrs'
 import { startPollLoop } from './poller/pollLoop'
 import { pollMrStatus } from './poller/pollMrStatus'
 import { listAllOpenMrs } from './poller/listAllOpenMrs'
@@ -42,6 +43,8 @@ export interface ServerDeps {
   teambition?: TeambitionApi
   store?: ProcessedStore
   log?: Logger
+  /** 测试注入聚合门查询；缺省用 GitLab 全局 open MR 搜索（scope=all） */
+  listOpenMrs?: (tbId: string) => Promise<Array<{ mrIid: number; webUrl?: string }>>
 }
 
 /**
@@ -101,6 +104,8 @@ export const buildServer = (config: WebhookConfig, deps: ServerDeps = {}): Fasti
         tfsUpdateNote: note,
         mrLink,
         log,
+        listOpenMrs:
+          deps.listOpenMrs || ((tbId: string) => listOpenMrsByTbId(tbId, { getGitlabConfig })),
       })
       store.mark(key, { tbIds, result })
 
@@ -108,6 +113,7 @@ export const buildServer = (config: WebhookConfig, deps: ServerDeps = {}): Fasti
         key,
         success: result.success,
         skipped: result.skipped,
+        pending: result.pending,
         failed: result.failed.length,
       })
       return { processed: true, ...result }

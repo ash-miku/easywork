@@ -1,6 +1,6 @@
 services:
   gitlab-webhook:
-    image: gitlab-webhook:0.3.0
+    image: gitlab-webhook:0.4.0
     container_name: gitlab-webhook
     restart: unless-stopped
     ports:

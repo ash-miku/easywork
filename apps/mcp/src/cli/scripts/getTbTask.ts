@@ -1,5 +1,3 @@
-import { writeFileSync, mkdirSync } from 'node:fs'
-import { resolve } from 'node:path'
 import {
   getTaskDetail,
   getRtfRenders,
@@ -7,8 +5,6 @@ import {
   type TbRtfRenderEntry,
 } from '@easywork/teambition'
 import { buildTaskUrl } from '../utils/buildTaskUrl'
-import { resolveWorkflowRoot } from '../utils/projectRoot'
-import { taskFilePath, ensureMetaDir } from '../utils/taskMeta'
 import {
   extractImageUrls,
   fetchImagesBatch,
@@ -22,6 +18,7 @@ interface PickedTask {
   ancestorIds?: string[]
   content?: string
   customfields?: unknown
+  executorId?: string
   note?: string
   projectId?: string
   sfcId?: string
@@ -30,12 +27,23 @@ interface PickedTask {
   tfsId?: string
 }
 const pickFields = (task: Record<string, unknown>): PickedTask => {
-  const { ancestorIds, content, customfields, note, projectId, sfcId, sprintId, taskId, tfsId } =
-    task
+  const {
+    ancestorIds,
+    content,
+    customfields,
+    executorId,
+    note,
+    projectId,
+    sfcId,
+    sprintId,
+    taskId,
+    tfsId,
+  } = task
   return {
     ancestorIds,
     content,
     customfields,
+    executorId,
     note,
     projectId,
     sfcId,
@@ -122,23 +130,21 @@ function collectRtfCustomfieldIds(customfields: unknown): string[] {
 export interface GetTbTasksOptions {
   /** 必填。逗号分隔的任务短编号列表（如 LTNQ-19995,LTNQ-19996） */
   shortIds: string
-  /** 可选。为 true 时按短编号写入 workflow/<shortId>/task.json（一任务一目录），否则返回结果对象 */
-  out?: boolean
-  /** 可选。是否拉取任务描述及富文本自定义字段里的图片并作为多模态图片块返回（默认 !out 时为 true） */
+  /** 可选。是否拉取任务描述及富文本自定义字段里的图片并作为多模态图片块返回（默认 true） */
   includeImages?: boolean
 }
 
 /**
  * 查询 Teambition 任务详情：提取白名单字段、映射任务类型名（sfcName）、拼接前台链接，
  * 并可选自动拉取富文本内嵌图片（解决纯文本 note 仅显示 `[图片]` 占位符的问题）。
+ * 原子工具：查询后直接返回数据，不落盘。
  * @param options.shortIds 必填，逗号分隔的短编号
- * @param options.out 可选，写入文件模式开关
- * @param options.includeImages 可选，是否拉取内嵌图片（非 out 模式默认 true）
- * @returns 不带 out：单任务返回对象、多任务返回数组（有图片时经 MediaResult 附带 MCP image blocks）；带 out：{ written: string[] }
+ * @param options.includeImages 可选，是否拉取内嵌图片（默认 true）
+ * @returns 单任务返回对象、多任务返回数组（有图片时经 MediaResult 附带 MCP image blocks）
  */
 export async function getTbTasks(options: GetTbTasksOptions): Promise<unknown> {
-  const { shortIds: shortIdsRaw, out } = options
-  const includeImages = options.includeImages ?? !out
+  const { shortIds: shortIdsRaw } = options
+  const includeImages = options.includeImages ?? true
 
   // 1. 必填校验
   if (shortIdsRaw === undefined || shortIdsRaw === null) {
@@ -282,37 +288,7 @@ export async function getTbTasks(options: GetTbTasksOptions): Promise<unknown> {
     }
   }
 
-  // 7. 输出
-  //    带 out 时：一个 shortId 一个文件，文件内容为该任务对象（不套数组）；
-  //               未命中该 shortId 的文件不生成，并在 stderr 提示。
-  //    不带 out 时：返回结果，单任务输出对象、多任务输出数组。
-  if (out) {
-    // 固定写入插件根目录下的 workflow/<shortId>/，一个 shortId 一个子目录（流程实例）
-    const outDir = resolveWorkflowRoot()
-    // shortId（如 LTNQ-19995）的数字部分等于任务的 uniqueId（如 19995），
-    // 按数字对齐，不依赖后端是否返回 shortId/前缀，也不受返回顺序影响
-    const byNumber = new Map<string, (typeof result)[number]>(
-      tasks.map((raw, i) => [String(raw.uniqueId), result[i]!]),
-    )
-    const written: string[] = []
-    for (const shortId of shortIds) {
-      const num = shortId.split('-').pop()!
-      const item = byNumber.get(num)
-      if (!item) {
-        console.error(`未命中 ${shortId}，跳过写文件`)
-        continue
-      }
-      const taskDir = resolve(outDir, shortId)
-      mkdirSync(taskDir, { recursive: true })
-      ensureMetaDir(taskDir)
-      const file = taskFilePath(taskDir, 'task.json')
-      writeFileSync(file, JSON.stringify(item, null, 2) + '\n', 'utf8')
-      written.push(file)
-      console.error(`已写入：${file}`)
-    }
-    return { written }
-  }
-
+  // 7. 返回结果（单任务输出对象、多任务输出数组）
   const payload = result.length === 1 ? result[0] : result
   if (loadedAttachments.length > 0) {
     return withImages(payload, loadedAttachments)

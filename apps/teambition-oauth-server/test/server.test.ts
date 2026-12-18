@@ -29,8 +29,19 @@ function mockDeps(overrides?: Partial<OauthDeps>): OauthDeps {
       accessToken: 'fig-access-token',
       refreshToken: 'fig-refresh-token',
       expiresIn: 86400,
+      scope: 'file_content:read file_comments:read file_dev_resources:read file_metadata:read',
     }),
-    refreshFigmaToken: async () => ({ accessToken: 'fig-new-access', expiresIn: 86400 }),
+    refreshFigmaToken: async () => ({
+      accessToken: 'fig-new-access',
+      expiresIn: 86400,
+      scope: 'file_content:read file_comments:read file_dev_resources:read file_metadata:read',
+      needsReauth: false,
+    }),
+    fetchDingtalkUserInfo: async () => ({
+      nick: '钉钉用户',
+      unionId: 'mock-union-id',
+      corpId: undefined,
+    }),
     exchangeDingtalkToken: async () => ({
       accessToken: 'dt-access',
       refreshToken: 'dt-refresh',
@@ -180,6 +191,7 @@ test('POST /auth/figma/exchange — code 换 Figma token', async () => {
     accessToken: 'fig-access-token',
     refreshToken: 'fig-refresh-token',
     expiresIn: 86400,
+    scope: 'file_content:read file_comments:read file_dev_resources:read file_metadata:read',
   })
 })
 
@@ -202,7 +214,38 @@ test('POST /auth/figma/refresh — refresh_token 刷新', async () => {
     body: { refreshToken: 'old-rt', redirectUri: 'http://127.0.0.1:17381/callback' },
   })
   assert.equal(res.statusCode, 200)
-  assert.deepEqual(JSON.parse(res.body), { accessToken: 'fig-new-access', expiresIn: 86400 })
+  assert.deepEqual(JSON.parse(res.body), {
+    accessToken: 'fig-new-access',
+    expiresIn: 86400,
+    scope: 'file_content:read file_comments:read file_dev_resources:read file_metadata:read',
+    needsReauth: false,
+  })
+})
+
+test('POST /auth/figma/refresh — scope 缺失时返回 needsReauth: true', async () => {
+  const app = buildServer(
+    config,
+    mockDeps({
+      refreshFigmaToken: async () => ({
+        accessToken: 'fig-old-scope',
+        expiresIn: 86400,
+        scope: 'file_content:read',
+        needsReauth: true,
+      }),
+    }),
+  )
+  const res = await app.inject({
+    method: 'POST',
+    url: '/auth/figma/refresh',
+    body: { refreshToken: 'old-rt', redirectUri: 'http://127.0.0.1:17381/callback' },
+  })
+  assert.equal(res.statusCode, 200)
+  assert.deepEqual(JSON.parse(res.body), {
+    accessToken: 'fig-old-scope',
+    expiresIn: 86400,
+    scope: 'file_content:read',
+    needsReauth: true,
+  })
 })
 
 test('POST /auth/dingtalk/exchange 成功返回 token', async () => {
@@ -307,7 +350,10 @@ test('GET /auth/figma/authorize 返回拼好的 authorize URL', async () => {
   const url = new URL(res.json().authorizeUrl)
   assert.equal(url.origin + url.pathname, 'https://www.figma.com/oauth')
   assert.equal(url.searchParams.get('client_id'), 'fig-app')
-  assert.equal(url.searchParams.get('scope'), 'file_content:read')
+  assert.equal(
+    url.searchParams.get('scope'),
+    'file_content:read file_comments:read file_dev_resources:read file_metadata:read',
+  )
 })
 
 test('GET /auth/dingtalk/authorize 返回拼好的 authorize URL', async () => {

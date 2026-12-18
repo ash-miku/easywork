@@ -1,10 +1,8 @@
 #!/usr/bin/env node
-// 在指定 MR discussion thread 下回复评论，可选 resolve，可选先 push。原子工具：MR iid / 分支显式传参。
-// CLI 调试用法: node replyMrThread.js --mr-iid <iid> --discussion-id <did> --body <text> [--resolve] [--branch <name>]
-import { spawnSync } from 'node:child_process'
+// 在指定 MR discussion thread 下回复评论，可选 resolve。原子工具：projectId / MR iid 显式传参。
+// CLI 调试用法: node replyMrThread.js --project-id <pid> --mr-iid <iid> --discussion-id <did> --body <text> [--resolve]
 import { createMergeRequestNote, resolveDiscussion } from '@easywork/gitlab'
 import { resolveOrEncodeGitlabProjectId } from '../utils/getGitlabProjectId'
-import { resolveProjectRoot } from '../utils/projectRoot'
 
 /** 回复 MR thread 入参。 */
 export interface ReplyMrThreadArgs {
@@ -18,8 +16,6 @@ export interface ReplyMrThreadArgs {
   body: string
   /** 回复后是否 resolve 该 discussion */
   resolve?: boolean
-  /** 回复前先推送的分支名（可选；传入则执行 git push -u origin <branch>） */
-  branch?: string
 }
 
 /** 回复结果。 */
@@ -30,15 +26,13 @@ export interface ReplyMrThreadResult {
   note_id: unknown
   /** 是否已 resolve（resolve 失败但评论已发出时为 false） */
   resolved: boolean
-  /** 是否执行了 push */
-  pushed: boolean
 }
 
 /**
- * 在指定 MR discussion thread 下回复评论核心函数。可选先 push、可选 resolve。
+ * 在指定 MR discussion thread 下回复评论核心函数，可选 resolve。
  * resolve 失败但评论已发出时不算整体失败：返回 resolved:false 的正常结果。
  * @param args 强类型入参（见 ReplyMrThreadArgs）
- * @returns { discussion_id, note_id, resolved, pushed }
+ * @returns { discussion_id, note_id, resolved }
  */
 export async function replyMrThread(args: ReplyMrThreadArgs): Promise<ReplyMrThreadResult> {
   if (!args.mrIid || !Number.isFinite(Number(args.mrIid))) {
@@ -54,20 +48,7 @@ export async function replyMrThread(args: ReplyMrThreadArgs): Promise<ReplyMrThr
   const discussionId = args.discussionId
   const body = args.body
   const shouldResolve = args.resolve === true
-  const pushBranch = typeof args.branch === 'string' ? args.branch : ''
   const projectId = resolveOrEncodeGitlabProjectId(args.projectId)
-
-  // 可选 push：先推送修复代码再回复（git push -u origin <branch>，在用户项目根执行）
-  if (pushBranch) {
-    console.error(`git push -u origin ${pushBranch}`)
-    const r = spawnSync('git', ['push', '-u', 'origin', pushBranch], {
-      stdio: 'inherit',
-      cwd: resolveProjectRoot(),
-    })
-    if (r.status !== 0) {
-      throw new Error(`git push 失败（exit ${r.status}）`)
-    }
-  }
 
   console.error(`projectId    : ${projectId}`)
   console.error(`mrIid        : ${mrIid}`)
@@ -94,6 +75,5 @@ export async function replyMrThread(args: ReplyMrThreadArgs): Promise<ReplyMrThr
     discussion_id: discussionId,
     note_id: note.id,
     resolved,
-    pushed: Boolean(pushBranch),
   }
 }

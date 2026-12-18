@@ -1,9 +1,6 @@
 #!/usr/bin/env node
 /**
- * dingtalkDoc — 统一的钉钉文档获取工具，输出 Markdown 到 stdout。
- *
- * 用法：
- *   node dingtalkDoc.js <url或nodeId或文档名> [--out <路径>]
+ * dingtalkDoc — 统一的钉钉文档获取工具，返回 Markdown 内容。
  *
  * 输入格式（自动识别）：
  *   - URL（nodes/{id}）→ 直接 export 导出
@@ -27,16 +24,6 @@ import {
   withImages,
   type ImageMeta,
 } from '../utils/imageFetch'
-
-/** 判断输入是否为 URL。 */
-function isUrl(input: string): boolean {
-  return input.startsWith('http://') || input.startsWith('https://')
-}
-
-/** 判断输入是否为裸 dentryUuid（20+ 位纯字母数字，无空格）。 */
-function isDentryUuid(input: string): boolean {
-  return /^[A-Za-z0-9]{20,}$/.test(input.trim())
-}
 
 /** 从 URL 解析 dentryUuid。 */
 function parseDentryUuidFromUrl(urlStr: string): string | null {
@@ -83,7 +70,7 @@ export async function fetchDingtalkDoc(
   let content: string
   let fileName: string
 
-  if (isUrl(input)) {
+  if (input.startsWith('http://') || input.startsWith('https://')) {
     const dentryUuid = parseDentryUuidFromUrl(input)
     if (dentryUuid) {
       process.stderr.write(`正在导出钉钉文档：${dentryUuid}...\n`)
@@ -95,7 +82,8 @@ export async function fetchDingtalkDoc(
           '请使用文档名搜索，或从钉钉「复制链接」获取 nodes/{id} 格式的链接。',
       )
     }
-  } else if (isDentryUuid(input)) {
+  } else if (/^[A-Za-z0-9]{20,}$/.test(input.trim())) {
+    // 裸 dentryUuid（20+ 位纯字母数字，无空格）
     process.stderr.write(`正在导出钉钉文档：${input}...\n`)
     content = await exportDocToMarkdown(input)
     fileName = `${input}.md`

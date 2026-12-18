@@ -8,6 +8,7 @@ services:
     environment:
       - TB_APP_ID=${TB_APP_ID}
       - TB_APP_SECRET=${TB_APP_SECRET}
+      - TB_ORG_ID=${TB_ORG_ID}
       - TB_API_BASE=https://open.teambition.com/api
       - GITLAB_APP_ID=${GITLAB_APP_ID}
       - GITLAB_APP_SECRET=${GITLAB_APP_SECRET}
@@ -17,3 +18,23 @@ services:
       - DINGTALK_APP_KEY=${DINGTALK_APP_KEY}
       - DINGTALK_APP_SECRET=${DINGTALK_APP_SECRET}
       - PORT=3001
+      # OAuth 2.1 AS：issuer 对外地址（须与 MCP server 的 EASYWORK_BROKER_URL 一致）
+      - OAUTH_PUBLIC_URL=${OAUTH_PUBLIC_URL}
+    volumes:
+      # 持久化人员 token（ewp_ hash）与 AS 签名密钥，容器重建不丢失
+      - ./data:/root/.easywork
+
+  easywork-mcp:
+    image: easywork-mcp:${MCP_VERSION}
+    container_name: easywork-mcp
+    # 实验性：默认不启动（需 docker compose --profile experimental up 才拉起）
+    profiles: ['experimental']
+    restart: unless-stopped
+    ports:
+      - '3002:3002'
+    environment:
+      - EASYWORK_TRANSPORT=http
+      - EASYWORK_PORT=3002
+      - EASYWORK_PUBLIC_URL=${EASYWORK_PUBLIC_URL}
+      - EASYWORK_BROKER_URL=${OAUTH_PUBLIC_URL}
+      - EASYWORK_AUTH_MODE=oauth

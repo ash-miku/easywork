@@ -31,13 +31,17 @@ cd "$DIR"
 VERSION="$(node -p "require('./package.json').version")"
 IMAGE="teambition-oauth-server:${VERSION}"
 TARBALL="dist/teambition-oauth-server-image-${VERSION}.tar.gz"
+MCP_DIR="$(cd "$DIR/../mcp" && pwd)"
+MCP_VERSION="$(node -p "require('$MCP_DIR/package.json').version")"
+MCP_IMAGE="easywork-mcp:${MCP_VERSION}"
+MCP_TARBALL="dist/easywork-mcp-image-${MCP_VERSION}.tar.gz"
 
 # ── 1. 构建镜像 ──────────────────────────────────────────────
 if [[ "$FORCE_BUILD" == "true" ]] || ! docker image inspect "$IMAGE" &>/dev/null; then
   echo ">> 构建产物..."
   pnpm --filter @easywork/teambition-oauth-server build
-  echo ">> 构建镜像..."
-  docker build -t "$IMAGE" .
+  echo ">> 构建镜像（linux/amd64）..."
+  docker buildx build --platform linux/amd64 --load -t "$IMAGE" .
   echo ">> 打包镜像..."
   mkdir -p dist
   docker save "$IMAGE" | gzip > "$TARBALL"
@@ -45,9 +49,22 @@ else
   echo "✓ 镜像已存在: $IMAGE"
 fi
 
+if [[ "$FORCE_BUILD" == "true" ]] || ! docker image inspect "$MCP_IMAGE" &>/dev/null; then
+  echo ">> 构建 MCP server 产物与镜像（linux/amd64）..."
+  pnpm --filter easywork-mcp build
+  SDK_VER="$(node -p "require('$MCP_DIR/package.json').dependencies['@modelcontextprotocol/sdk']")"
+  ZOD_VER="$(node -p "require('$MCP_DIR/package.json').dependencies['zod']")"
+  docker buildx build --platform linux/amd64 --load \
+    --build-arg SDK_VERSION="$SDK_VER" --build-arg ZOD_VERSION="$ZOD_VER" \
+    -t "$MCP_IMAGE" "$MCP_DIR"
+  docker save "$MCP_IMAGE" | gzip > "$MCP_TARBALL"
+else
+  echo "✓ MCP 镜像已存在: $MCP_IMAGE"
+fi
+
 # ── 2. 打包部署文件 ──────────────────────────────────────────
 STAGE="$(mktemp -d)"
-cp "$TARBALL" "$STAGE/"
+cp "$TARBALL" "$MCP_TARBALL" "$STAGE/"
 cp docker-compose.yml "$STAGE/"
 
 TARFILE="$(mktemp -t yq-oauth-deploy).tar.gz"
@@ -85,15 +102,23 @@ if [[ -z "$IMAGE_FILE" ]]; then
   exit 1
 fi
 VERSION=$(basename "$IMAGE_FILE" | sed -n 's/.*-\([0-9]*\.[0-9]*\.[0-9]*\)\.tar\.gz/\1/p')
+MCP_IMAGE_FILE="$(ls -t easywork-mcp-image-*.tar.gz 2>/dev/null | head -1)"
+if [[ -z "$MCP_IMAGE_FILE" ]]; then
+  echo "✗ 未找到 easywork-mcp 镜像文件"
+  exit 1
+fi
+MCP_VERSION=$(basename "$MCP_IMAGE_FILE" | sed -n 's/.*-\([0-9]*\.[0-9]*\.[0-9]*\)\.tar\.gz/\1/p')
 
-echo "=== teambition-oauth-server 部署 ==="
+echo "=== teambition-oauth-server + easywork-mcp 部署 ==="
 echo "部署目录: $DEPLOY_DIR"
-echo "版本:     $VERSION"
+echo "broker:   $VERSION"
+echo "mcp:      $MCP_VERSION"
 echo ""
 
 # ── 导入镜像 ────────────────────────────────────────────────
 echo ">> 导入镜像..."
 docker load < "$IMAGE_FILE"
+docker load < "$MCP_IMAGE_FILE"
 echo "✓ 镜像导入完成"
 
 # ── .env 文件（首次创建，后续保留） ─────────────────────────
@@ -103,6 +128,7 @@ if [[ ! -f .env ]]; then
 TB_APP_ID=填入你的_APP_ID
 TB_APP_SECRET=填入你的_APP_SECRET
 TB_API_BASE=https://open.teambition.com/api
+TB_ORG_ID=填入组织ID（登录时随 token 下发，客户端 X-Tenant-Id 用）
 GITLAB_APP_ID=填入或留空
 GITLAB_APP_SECRET=填入或留空
 GITLAB_API_BASE=填入你的GitLab实例地址
@@ -111,6 +137,8 @@ FIGMA_APP_SECRET=填入或留空
 DINGTALK_APP_KEY=填入或留空
 DINGTALK_APP_SECRET=填入或留空
 PORT=3001
+OAUTH_PUBLIC_URL=http://<server>:3001
+EASYWORK_PUBLIC_URL=http://<server>:3002
 ENV
   FIRST_RUN=true
   echo "✓ 已创建 .env"
@@ -131,17 +159,31 @@ if [[ "$FIRST_RUN" == "true" ]]; then
   exit 0
 fi
 
-# ── 启动服务（VERSION 由脚本注入，不进 .env） ───────────────
+# ── 补齐升级新增的 .env key（旧部署保留 .env，缺 key 追加）──
+for kv in "OAUTH_PUBLIC_URL=http://$(hostname -I 2>/dev/null | awk '{print $1}'):3001" "EASYWORK_PUBLIC_URL=http://$(hostname -I 2>/dev/null | awk '{print $1}'):3002" "TB_ORG_ID=填入组织ID"; do
+  key="${kv%%=*}"
+  if ! grep -q "^${key}=" .env; then
+    echo "$kv" >> .env
+    echo "✓ .env 追加 $key"
+  fi
+done
+
+# ── 启动服务（版本由脚本注入，不进 .env）────────────────────
 echo ">> 启动服务..."
-VERSION="$VERSION" docker compose up -d
-sleep 2
+VERSION="$VERSION" MCP_VERSION="$MCP_VERSION" docker compose up -d
+sleep 3
 
 # ── 健康检查 ────────────────────────────────────────────────
 echo ">> 健康检查..."
 if curl -sf http://localhost:3001/healthz &>/dev/null; then
-  echo "✓ 服务正常: $(curl -s http://localhost:3001/healthz)"
+  echo "✓ broker 正常: $(curl -s http://localhost:3001/healthz)"
 else
-  echo "⚠ 健康检查失败: docker compose logs --tail=20"
+  echo "⚠ broker 健康检查失败: docker compose logs --tail=20 teambition-oauth-server"
+fi
+if curl -sf http://localhost:3002/mcp -X POST -d '{}' &>/dev/null || curl -s -o /dev/null -w '%{http_code}' http://localhost:3002/.well-known/oauth-protected-resource | grep -q 200; then
+  echo "✓ easywork-mcp (remote) 正常"
+else
+  echo "⚠ easywork-mcp 健康检查失败: docker compose logs --tail=20 easywork-mcp"
 fi
 
 echo ""

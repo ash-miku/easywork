@@ -1,22 +1,20 @@
 #!/usr/bin/env node
 /**
- * figmaExportImage — 把 Figma 节点（通常是画板）渲染成图片下载到本地。
+ * figmaExportImage — 把 Figma 节点（通常是画板）渲染成图片，返回 base64 内容。
  *
- * GET /v1/images/:key（ids 逗号分隔批量）→ 逐个下载 S3 链接落盘 `.yunqudev/figma/<fileKey>/`。
+ * GET /v1/images/:key（ids 逗号分隔批量）→ 逐个下载 S3 链接 buffer → base64 编码随结果返回，不落盘。
  * 单个节点导出失败（images[id] === null）在结果里标注原因，不整体失败。
  */
-import { mkdirSync, writeFile } from 'node:fs'
-import { promisify } from 'node:util'
-import { resolve } from 'node:path'
 import { request } from '@easywork/figma'
 import { parseFigmaUrl } from './figmaToCode'
-import { resolveProjectRoot } from '../utils/projectRoot'
 
 /** 单节点导出结果。 */
 export interface ExportedImage {
   nodeId: string
-  /** 本地绝对路径；失败时为 undefined。 */
-  file?: string
+  /** 图片 MIME 类型（成功时存在）。 */
+  mimeType?: string
+  /** 图片内容（base64 编码）；失败时缺省。 */
+  dataBase64?: string
   /** 失败原因（节点不可渲染 / 无权限 / 下载失败）。 */
   error?: string
 }
@@ -36,7 +34,7 @@ export interface ExportOptions {
 }
 
 /**
- * 核心：批量导出节点图片并落盘。
+ * 核心：批量导出节点图片，base64 内容直接返回。
  * @param opts fileKey/url + nodeIds + scale + format
  * @param fetcher Figma API 请求函数（测试注入用）
  * @param download 下载函数（默认全局 fetch，测试注入用）
@@ -62,9 +60,6 @@ export async function figmaExportImage(
   })) as { images?: Record<string, string | null> }
   const imageMap = data.images ?? {}
 
-  const baseDir = resolve(resolveProjectRoot(), '.yunqudev', 'figma', fileKey)
-  mkdirSync(baseDir, { recursive: true })
-
   const images: ExportedImage[] = []
   for (const rawId of opts.nodeIds) {
     const id = rawId.replace(/-/g, ':')
@@ -76,7 +71,6 @@ export async function figmaExportImage(
       })
       continue
     }
-    const file = resolve(baseDir, `${id.replace(/:/g, '-')}.${format}`)
     try {
       const res = await download(link)
       if (!res.ok) {
@@ -84,8 +78,11 @@ export async function figmaExportImage(
         continue
       }
       const buf = Buffer.from(await res.arrayBuffer())
-      await promisify(writeFile)(file, buf)
-      images.push({ nodeId: id, file })
+      images.push({
+        nodeId: id,
+        mimeType: format === 'jpg' ? 'image/jpeg' : 'image/png',
+        dataBase64: buf.toString('base64'),
+      })
     } catch (err) {
       images.push({ nodeId: id, error: `图片下载失败：${(err as Error).message}` })
     }

@@ -3,10 +3,8 @@
  * figmaInspect — 读取 Figma 设计稿节点的视觉规格。
  *
  * 拉取节点树 → 列顶层画板清单 → 逐画板递归输出规格文本（相对坐标、尺寸、填充/描边色、
- * 圆角、间距、内边距、文字字号/字重/颜色）→ 规格文本落盘 `.yunqudev/figma/<fileKey>/`。
+ * 圆角、间距、内边距、文字字号/字重/颜色）→ 规格文本作为内容直接返回，不落盘。
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { request } from '@easywork/figma'
 import { parseFigmaUrl, loadFigmaNodeTree } from './figmaToCode'
 import {
@@ -15,7 +13,6 @@ import {
   type RawNode,
   type FrameSummary,
 } from '../utils/figmaSpec'
-import { resolveProjectRoot } from '../utils/projectRoot'
 
 /** 画板清单条目。 */
 export interface FrameInfo {
@@ -46,8 +43,8 @@ export interface InspectOptions {
 export interface InspectResult {
   /** 顶层画板清单（传入节点为 FRAME 时只含自身）。 */
   frames: FrameInfo[]
-  /** 各画板规格文本落盘路径。 */
-  specFiles: { frameId: string; file: string }[]
+  /** 各画板规格文本内容。 */
+  specs: { frameId: string; content: string }[]
   /** 各画板摘要（行数 / TEXT 数 / 颜色 / 字号）。 */
   summary: Record<string, FrameSummary>
 }
@@ -75,7 +72,7 @@ export function listFrames(node: RawNode): FrameInfo[] {
 }
 
 /**
- * 核心：读取 Figma 节点视觉规格，逐画板输出规格文本并落盘。
+ * 核心：读取 Figma 节点视觉规格，逐画板输出规格文本内容。
  * @param opts url / frameIds / skipRegion / maxDepth / textOnly
  * @param fetcher 请求函数（默认真实 Figma API，测试注入用）
  */
@@ -95,10 +92,7 @@ export async function figmaInspect(
     ? frames.filter((f) => opts.frameIds!.some((id) => id.replace(/-/g, ':') === f.id))
     : frames
 
-  const baseDir = resolve(resolveProjectRoot(), '.yunqudev', 'figma', fileKey)
-  mkdirSync(baseDir, { recursive: true })
-
-  const specFiles: InspectResult['specFiles'] = []
+  const specs: InspectResult['specs'] = []
   const summary: InspectResult['summary'] = {}
   for (const f of selected) {
     const node = findNodeById(root as RawNode, f.id)
@@ -110,13 +104,11 @@ export async function figmaInspect(
       ...(opts.maxDepth != null ? { maxDepth: opts.maxDepth } : {}),
       ...(opts.textOnly != null ? { textOnly: opts.textOnly } : {}),
     })
-    const file = resolve(baseDir, `${f.id.replace(/:/g, '-')}.spec.txt`)
-    writeFileSync(file, lines.join('\n') + '\n', 'utf8')
-    specFiles.push({ frameId: f.id, file })
+    specs.push({ frameId: f.id, content: lines.join('\n') })
     summary[f.id] = summarizeSpecLines(lines)
   }
 
-  return { frames, specFiles, summary }
+  return { frames, specs, summary }
 }
 
 /** 在节点树中按 id 查找节点。 */

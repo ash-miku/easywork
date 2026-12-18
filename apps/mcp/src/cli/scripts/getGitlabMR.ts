@@ -1,7 +1,7 @@
 /**
  * getGitlabMR — 查询单个 GitLab MR 信息（state/title/target_branch/source_branch 等）。
  *
- * project_id 从当前仓库 git origin 实时解析。
+ * 支持显式传 projectId，缺省从当前仓库 git origin 解析。
  */
 import { resolveOrEncodeGitlabProjectId } from '../utils/getGitlabProjectId'
 import { getMergeRequest } from '@easywork/gitlab'

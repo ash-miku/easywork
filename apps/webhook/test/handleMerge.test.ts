@@ -239,6 +239,94 @@ test('多 ticket 中任务已在目标状态时跳过流转', async () => {
   assert.equal(calls.comment.length, 0)
 })
 
+// ── 聚合门（同短编号全部 MR 合并后才流转） ─────────────────
+
+test('聚合门：同短编号还有 open MR → 不流转，评论等待清单', async () => {
+  const { calls, teambition } = mockTb({ icon: 'bug' })
+  const r = await handleMerge(['LTNQ-1'], {
+    teambition,
+    statusNames: names,
+    tfsUpdateNote: note,
+    mrLink,
+    log: noopLog,
+    listOpenMrs: async () => [
+      { mrIid: 7, webUrl: 'http://gitlab/backend/-/merge_requests/7' },
+      { mrIid: 9 },
+    ],
+  })
+  assert.equal(r.total, 1)
+  assert.equal(r.pending, 1)
+  assert.equal(r.success, 0)
+  assert.equal(calls.update.length, 0)
+  assert.equal(calls.comment.length, 1)
+  const content = (calls.comment[0].payload as { content: string }).content
+  assert.match(content, /\[MR!1\]\(.*\)已合并；该任务还有 2 个关联 MR 待合并/)
+  assert.match(content, /\[MR!7\]\(http:\/\/gitlab\/backend\/-\/merge_requests\/7\)/)
+  assert.match(content, /- MR!9/)
+})
+
+test('聚合门：无 open MR → 正常流转', async () => {
+  const { calls, teambition } = mockTb({ icon: 'bug' })
+  const r = await handleMerge(['LTNQ-1'], {
+    teambition,
+    statusNames: names,
+    tfsUpdateNote: note,
+    mrLink,
+    log: noopLog,
+    listOpenMrs: async () => [],
+  })
+  assert.equal(r.success, 1)
+  assert.equal(r.pending, 0)
+  assert.equal(calls.update.length, 1)
+})
+
+test('聚合门：查询失败 fail-open → 照常流转', async () => {
+  const { calls, teambition } = mockTb({ icon: 'bug' })
+  const r = await handleMerge(['LTNQ-1'], {
+    teambition,
+    statusNames: names,
+    tfsUpdateNote: note,
+    mrLink,
+    log: noopLog,
+    listOpenMrs: async () => {
+      throw new Error('gitlab down')
+    },
+  })
+  assert.equal(r.success, 1)
+  assert.equal(calls.update.length, 1)
+})
+
+test('聚合门：未注入时行为不变（单 MR 合并即流转）', async () => {
+  const { calls, teambition } = mockTb({ icon: 'bug' })
+  const r = await handleMerge(['LTNQ-1'], {
+    teambition,
+    statusNames: names,
+    tfsUpdateNote: note,
+    mrLink,
+    log: noopLog,
+  })
+  assert.equal(r.success, 1)
+  assert.equal(r.pending, 0)
+  assert.equal(calls.update.length, 1)
+})
+
+test('聚合门：多 ticket 部分等待部分流转', async () => {
+  const { calls, teambition } = mockTb({ icon: 'bug' })
+  const r = await handleMerge(['LTNQ-1', 'LTNQ-2'], {
+    teambition,
+    statusNames: names,
+    tfsUpdateNote: note,
+    mrLink,
+    log: noopLog,
+    listOpenMrs: async (tbId) => (tbId === 'LTNQ-1' ? [{ mrIid: 8 }] : []),
+  })
+  assert.equal(r.total, 2)
+  assert.equal(r.pending, 1)
+  assert.equal(r.success, 1)
+  assert.equal(calls.update.length, 1)
+  assert.equal(calls.comment.length, 2)
+})
+
 // ── 项目级 statusNames 覆盖 ────────────────────────────────
 
 test('pickStatusNames 项目覆盖优先，未命中回退全局', () => {

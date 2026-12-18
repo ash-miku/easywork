@@ -51,7 +51,12 @@ export async function getFigmaConfig(): Promise<FigmaConfig> {
         }),
       })
       if (res.ok) {
-        const data = (await res.json()) as { accessToken?: string; expiresIn?: number }
+        const data = (await res.json()) as {
+          accessToken?: string
+          expiresIn?: number
+          scope?: string
+          needsReauth?: boolean
+        }
         if (data.accessToken) {
           const updated = {
             ...raw,
@@ -63,6 +68,14 @@ export async function getFigmaConfig(): Promise<FigmaConfig> {
           }
           cached = updated
           writeUserTokenFile(updated)
+          // broker 检测到 token scope 低于期望（scope 无法经 refresh 升级）：照常返回旧能力 token，
+          // 但提示用户重新授权；具体 API 调用缺 scope 时会抛 FigmaScopeError 引导重登。
+          if (data.needsReauth) {
+            console.error(
+              '[easywork-figma] 检测到授权权限低于最新要求（scope 无法随刷新升级），' +
+                '建议尽快执行 easywork login --figma 重新授权。',
+            )
+          }
           return { TOKEN: data.accessToken }
         }
       }

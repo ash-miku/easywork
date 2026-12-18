@@ -1,7 +1,7 @@
 import { test, before, after, beforeEach, afterEach, mock } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { request, FigmaApiError, API_BASE } from './request'
+import { request, FigmaApiError, FigmaScopeError, API_BASE } from './request'
 import { resetSecretsCache } from './config'
 
 const ORIG_ENV = process.env.FIGMA_TOKEN
@@ -93,6 +93,26 @@ test('!res.ok 时抛 FigmaApiError，含 status/statusText/path/responseBody', a
       assert.equal(e.path, '/files/xyz')
       assert.equal(e.responseBody, '{"err":"no access"}')
       assert.match(e.message, /403/)
+      return true
+    },
+  )
+})
+
+test('403 Invalid scope 时抛 FigmaScopeError，message 含重新授权指引', async () => {
+  fetchMock.mock.mockImplementation(async () => ({
+    ok: false,
+    status: 403,
+    statusText: 'Forbidden',
+    text: async () => '{"status":403,"error":true,"message":"Invalid scope","i18n":null}',
+  }))
+  await assert.rejects(
+    () => request('/files/abc/comments'),
+    (err: unknown) => {
+      assert.ok(err instanceof FigmaScopeError)
+      assert.ok(err instanceof FigmaApiError)
+      assert.equal(err.status, 403)
+      assert.match(err.message, /figma_login/)
+      assert.match(err.message, /重新授权/)
       return true
     },
   )

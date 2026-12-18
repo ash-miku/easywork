@@ -125,7 +125,10 @@ export async function getGitlabConfig(): Promise<GitlabConfig> {
         }
       }
     } catch {
-      // 刷新失败，用旧 token（可能已过期，API 调用会报错）
+      // 刷新失败，用旧 token（可能已过期，API 调用会报错）；stderr 预警提示重登
+      console.error(
+        '[easywork-gitlab] token 刷新失败（refresh_token 可能已失效），建议尽快执行 gl_login 重新授权。',
+      )
     }
   }
 
