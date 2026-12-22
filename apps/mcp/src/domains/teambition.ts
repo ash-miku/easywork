@@ -1,5 +1,5 @@
 /**
- * teambition 域工具（12 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、附件直链（任务富文本/评论区）、评论读/写、状态流转、缺陷原因回写。
+ * teambition 域工具（13 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、创建任务/缺陷、附件直链（任务富文本/评论区）、评论读/写、状态流转、缺陷原因回写。
  * 核心逻辑直接 import 脚本模块（进程内调用，无子进程）。
  * 全部原子工具：显式传参（短编号或 taskId），不依赖任务目录元数据。
  */
@@ -19,6 +19,7 @@ import { getTaskCommentsForTask } from '../cli/scripts/getTaskComments'
 import { addTaskCommentTool } from '../cli/scripts/addTaskComment'
 import { updateTaskStatus } from '../cli/scripts/updateTaskTfs'
 import { updateDefectReasonTool } from '../cli/scripts/updateDefectReason'
+import { createTaskTool } from '../cli/scripts/createTask'
 
 const LOGIN_HINT = '若返回鉴权/未登录错误，请调用本工具。'
 
@@ -139,6 +140,55 @@ export function registerTeambitionTools(server: McpServer): void {
     },
     async ({ projectId, q, onlyMine, shortIdPrefix, statuses }) =>
       call(() => queryTasksTool({ projectId, q, onlyMine, shortIdPrefix, statuses })),
+  )
+
+  server.registerTool(
+    'tb_create_task',
+    {
+      description: `在 Teambition 项目中创建任务或缺陷。支持传 projectId 或项目短编号前缀（如 OYUZ，自动解析），taskType 默认「缺陷」（也可传 任务/需求 等项目已有类型名或 sfcId）；tags 与 customfields 均内置按项目名称自动解析，未命中时报错并列出该项目全部可用候选名，无需额外查表。返回新建任务的 taskId、tbId（短编号）与前台链接 link。迭代 id 可先用 tb_search_sprints 获取，人员 userId 可用 tb_resolve_user_id 获取（executorId 传 "me" 直接指派给当前登录人）。若需为新建任务附带截图/附件，可拿到返回的 tbId/taskId 后调用 tb_add_task_comment。${LOGIN_HINT}`,
+      inputSchema: {
+        projectId: z
+          .string()
+          .describe(
+            '项目 ID（tb_list_my_projects 返回）或项目短编号前缀（如 OYUZ、LTNQ，自动按参与项目解析）',
+          ),
+        content: z.string().describe('任务/缺陷标题'),
+        taskType: z
+          .string()
+          .optional()
+          .describe('任务类型名或 sfcId（默认「缺陷」，如 缺陷 / 任务 / 需求）'),
+        note: z.string().optional().describe('任务描述/备注（支持 markdown）'),
+        sprintId: z
+          .string()
+          .optional()
+          .describe('所属迭代 ID（tb_search_sprints 获取；部分项目的缺陷类型要求必填）'),
+        executorId: z
+          .string()
+          .optional()
+          .describe('执行人 userId（tb_resolve_user_id 获取；传 "me" 指派给当前登录用户）'),
+        involveMembers: z.array(z.string()).optional().describe('参与者 userId 列表'),
+        tags: z
+          .array(z.string())
+          .optional()
+          .describe(
+            '标签名或标签 ID 列表（如 ["自测", "元数据管理"]），按项目自动解析；传错时报错并列出全部可用标签',
+          ),
+        priority: z
+          .union([z.string(), z.number()])
+          .optional()
+          .describe('优先级：较低(-10) / 普通(0) / 紧急(1) / 非常紧急(2)，缺省走项目默认'),
+        startDate: z.string().optional().describe('开始时间（ISO 8601，如 2026-12-22T00:00:00Z）'),
+        dueDate: z.string().optional().describe('截止时间（ISO 8601）'),
+        parentTaskId: z.string().optional().describe('父任务长 ID（创建子任务时传入）'),
+        customfields: z
+          .record(z.union([z.string(), z.array(z.string())]))
+          .optional()
+          .describe(
+            '自定义字段键值映射（如 {"严重程度": "严重", "缺陷类型": "功能"}），按项目字段名与选项名自动解析；传错时报错并列出可用项',
+          ),
+      },
+    },
+    async (args) => call(() => createTaskTool(args)),
   )
 
   server.registerTool(

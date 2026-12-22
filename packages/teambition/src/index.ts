@@ -15,9 +15,18 @@ export { updateTaskTfs, updateTaskTfsByName, type UpdateTaskTfsPayload } from '.
 export { searchScenarioFieldConfig } from './searchScenarioFieldConfig'
 export {
   searchCustomfields,
+  type CustomfieldChoice,
   type CustomfieldDefinition,
   type SearchCustomfieldsOptions,
 } from './searchCustomfields'
+export { searchProjectTags, type TbProjectTag } from './searchTags'
+export {
+  createTask,
+  type CreateTaskPayload,
+  type CreateTaskCustomfield,
+  type CreateTaskCustomfieldValue,
+  type CreatedTask,
+} from './createTask'
 export { searchSprint, type SearchSprintOptions } from './searchSprint'
 export {
   queryProjectTasks,
