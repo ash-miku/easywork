@@ -1,5 +1,5 @@
 /**
- * teambition 域工具（11 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、附件直链、评论读/写、状态流转、缺陷原因回写。
+ * teambition 域工具（12 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、附件直链（任务富文本/评论区）、评论读/写、状态流转、缺陷原因回写。
  * 核心逻辑直接 import 脚本模块（进程内调用，无子进程）。
  * 全部原子工具：显式传参（短编号或 taskId），不依赖任务目录元数据。
  */
@@ -14,6 +14,7 @@ import { searchSprintsTool } from '../cli/scripts/searchSprints'
 import { queryTasksTool } from '../cli/scripts/queryTasks'
 import { resolveUserIdTool } from '../cli/scripts/resolveUserId'
 import { downloadTbFiles } from '../cli/scripts/downloadTbFiles'
+import { downloadCommentFiles } from '../cli/scripts/downloadCommentFiles'
 import { getTaskCommentsForTask } from '../cli/scripts/getTaskComments'
 import { addTaskCommentTool } from '../cli/scripts/addTaskComment'
 import { updateTaskStatus } from '../cli/scripts/updateTaskTfs'
@@ -143,7 +144,7 @@ export function registerTeambitionTools(server: McpServer): void {
   server.registerTool(
     'tb_download_task_files',
     {
-      description: `返回 Teambition 任务富文本附件的下载直链列表（OSS 签名公网地址，有时效），由调用方自行下载落盘。覆盖任务描述（note）与 rtf 类型自定义字段（需求描述/缺陷原因等）的内联图片与文件附件；默认拉取全部富文本字段，可用 fields 指定；无内容字段以 skipped 返回。需要任务里的附件/图片原件时调用；字段清单可先用 tb_get_task 查 customfields。${LOGIN_HINT}`,
+      description: `返回 Teambition 任务富文本字段的正文（markdown，html 已转换省 token）与附件下载直链列表（OSS 签名公网地址，有时效），直链由调用方自行下载落盘。覆盖任务描述（note）与 rtf 类型自定义字段（需求描述/缺陷原因等），contents 按字段返回正文、files 返回内联图片与文件附件直链；默认拉取全部富文本字段，可用 fields 指定；无内容字段以 skipped 返回。需要读任务描述/需求/缺陷原因正文或取附件原件时调用；字段清单可先用 tb_get_task 查 customfields。${LOGIN_HINT}`,
       inputSchema: {
         task: z.string().describe('任务短编号（形如 LTNQ-19995）'),
         fields: z
@@ -160,12 +161,23 @@ export function registerTeambitionTools(server: McpServer): void {
   server.registerTool(
     'tb_get_task_comments',
     {
-      description: `拉取 Teambition 任务的评论列表：正文（markdown/富文本，renderMode 区分）、创建人、时间，附件以 files（fileToken）与 attachments（富文本内联附件）字段返回，不落盘。需要读任务评论区内容时调用；发评论用 tb_add_task_comment。${LOGIN_HINT}`,
+      description: `拉取 Teambition 任务的评论列表：正文（markdown；富文本 html 自动转 markdown，renderMode 区分原始格式）、创建人、时间，附件以 files（fileToken）与 attachments（富文本内联附件）字段返回，不落盘。需要读任务评论区内容时调用；附件原件直链用 tb_download_comment_files 换取；发评论用 tb_add_task_comment。${LOGIN_HINT}`,
       inputSchema: {
         task: z.string().describe('任务短编号（形如 LTNQ-19995）'),
       },
     },
     async ({ task }) => call(() => getTaskCommentsForTask({ task })),
+  )
+
+  server.registerTool(
+    'tb_download_comment_files',
+    {
+      description: `返回 Teambition 任务评论区附件的下载直链列表（OSS 签名公网地址，有时效），由调用方自行下载落盘。覆盖两类附件：评论文件附件（files 的 fileToken 换签名直链，需应用开通 tb-core:teambition:work:get 权限）与富文本评论内联附件（attachments 直出）；换不到链接的以 skipped 返回原因，不静默丢失。与 tb_get_task_comments 配合：拉到评论后需要附件原件时调用。${LOGIN_HINT}`,
+      inputSchema: {
+        task: z.string().describe('任务短编号（形如 LTNQ-19995）'),
+      },
+    },
+    async ({ task }) => call(() => downloadCommentFiles({ task })),
   )
 
   server.registerTool(

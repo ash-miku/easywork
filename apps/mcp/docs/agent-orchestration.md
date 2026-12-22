@@ -47,7 +47,7 @@ fix 类修复完成 → 'tb_update_defect_reason' 回写根因与修复方案。
 
 ## 5. 附件与文档落盘
 
-'tb_download_task_files' / 'tb_get_task_comments' / 'figma_export_image' 返回 URL 或 base64，由 agent 用 Bash curl / Write 落盘到项目约定目录（保留 '.yunqudev/' 惯例）。
+'tb_download_task_files' / 'tb_get_task_comments' + 'tb_download_comment_files'（评论附件 fileToken 换直链）/ 'figma_export_image' 返回 URL 或 base64，由 agent 用 Bash curl / Write 落盘到项目约定目录（保留 '.yunqudev/' 惯例）。
 
 ## 6. 登录
 

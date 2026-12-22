@@ -40,10 +40,11 @@ export { getRtfRender, getRtfRenders, getTaskNote } from './getRtfRender'
 export { createRtfToken } from './createRtfToken'
 export {
   createUploadToken,
-  s3Upload,
+  ossFormUpload,
   uploadTaskFile,
   guessMimeType,
   type UploadToken,
+  type UploadFormData,
   type UploadTaskFileOptions,
 } from './uploadFile'
 export {

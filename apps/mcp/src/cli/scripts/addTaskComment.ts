@@ -7,7 +7,7 @@ import {
   getTaskDetail,
   addTaskComment,
   createUploadToken,
-  s3Upload,
+  ossFormUpload,
   guessMimeType,
 } from '@easywork/teambition'
 
@@ -107,7 +107,7 @@ export async function addTaskCommentTool(options: AddTaskCommentOptions): Promis
         fileType: guessMimeType(filename),
         category: 'attachment',
       })
-      await s3Upload(cred, body)
+      await ossFormUpload(cred, body)
       uploadedTokens.push(cred.token)
       console.error(`已上传附件：${filename} → ${cred.token}`)
     }

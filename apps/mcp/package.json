@@ -1,6 +1,6 @@
 {
   "name": "easywork-mcp",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "type": "module",
   "description": "easywork 研发 MCP server：Teambition / GitLab / Figma / 钉钉 / review 原子工具集，stdio 传输",
   "license": "MIT",

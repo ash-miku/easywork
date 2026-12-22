@@ -2,12 +2,11 @@
  * Teambition 文件上传（评论/富文本附件，纯库，无 CLI 副作用）。
  *
  * 流程：POST /v3/awos/upload-token 拿上传凭证（token + S3 临时凭证 + 上传参数）
- * → 按凭证 SigV4 直传文件到 S3 兼容网关（零依赖，node:crypto 计算 AWS4-HMAC-SHA256 签名）
+ * → OSS PostObject 表单直传（凭证接口下发 uploadFormData，免本地签名）
  * → 返回文件 token，配合 addTaskComment 的 fileTokens 发表带附件评论。
  *
  * 权限：需应用开通 tb-core:teambition:file:create（未开通时接口 403，错误信息含 scope 名）。
  */
-import { createHash, createHmac } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { request, type RequestOptions } from './request'
 
@@ -30,12 +29,26 @@ interface SdkCredentials {
   sessionToken?: string
 }
 
+/** upload-token 接口的 OSS 表单直传凭证（PostObject 用）。 */
+export interface UploadFormData {
+  /** 上传地址（可能不带协议头） */
+  host?: string
+  /** 策略串（base64） */
+  policy?: string
+  /** policy 签名 */
+  signature?: string
+  /** 与 OSS 表单字段 OSSAccessKeyId 对应 */
+  accessKeyId?: string
+}
+
 /** 上传凭证（upload-token 返回的精简形态）。 */
 export interface UploadToken {
   /** 文件 token（发评论时作为 fileTokens 传入） */
   token: string
   upload: UploadTarget
   sdk: SdkCredentials
+  /** OSS 表单直传凭证（ossFormUpload 用） */
+  form: UploadFormData
 }
 
 /** uploadTaskFile 入参。 */
@@ -115,7 +128,12 @@ export const createUploadToken = async (
       category: params.category ?? 'attachment',
     },
   })) as {
-    result?: { token?: string; upload?: UploadTarget; sdk?: SdkCredentials }
+    result?: {
+      token?: string
+      upload?: UploadTarget
+      sdk?: SdkCredentials
+      uploadFormData?: UploadFormData
+    }
     code?: number
     errorMessage?: string
   }
@@ -130,91 +148,47 @@ export const createUploadToken = async (
     token,
     upload: data.result?.upload ?? {},
     sdk: data.result?.sdk ?? {},
+    form: data.result?.uploadFormData ?? {},
   }
 }
 
 /**
- * S3 SigV4 直传：按 upload-token 返回的凭证 PUT 文件体到 S3 兼容网关（path-style）。
- * 签名头：host / x-amz-content-sha256 / x-amz-date / x-amz-security-token，
- * Content-Type / Content-Disposition 按凭证下发值携带。
- * @param cred upload-token 返回（upload + sdk）
+ * OSS PostObject 表单直传：用 upload-token 返回的 uploadFormData（host/policy/signature）POST multipart 表单。
+ * 不自行计算签名；Content-Type 由 fetch 按 multipart 边界生成，勿手动设置。
+ * 凭证字段名映射：accessKeyId → OSSAccessKeyId、signature → Signature。
+ * @param cred upload-token 返回（upload.Key/ContentType/ContentDisposition + form）
  * @param body 文件体
  * @param fetchFn 上传用 fetch（默认全局 fetch，测试注入）
- * @throws 上传响应非 2xx 时抛错（含状态码）
+ * @throws 凭证缺表单字段或响应非 2xx（成功为 204）时抛错
  */
-export const s3Upload = async (
-  cred: { upload: UploadTarget; sdk: SdkCredentials },
+export const ossFormUpload = async (
+  cred: { upload: UploadTarget; form: UploadFormData },
   body: Buffer,
   fetchFn: typeof fetch = fetch,
 ): Promise<void> => {
-  const { upload, sdk } = cred
-  const endpoint = (sdk.endpoint ?? '').replace(/\/+$/, '')
-  const bucket = upload.Bucket ?? ''
-  const key = upload.Key ?? ''
-  if (!endpoint || !bucket || !key) {
-    throw new Error('上传凭证缺少 endpoint/Bucket/Key，无法直传')
+  const { upload, form } = cred
+  if (!form.host || !form.policy || !form.signature || !form.accessKeyId || !upload.Key) {
+    throw new Error(
+      '上传凭证缺少表单直传字段（uploadFormData.host/policy/signature/accessKeyId 或 upload.Key）',
+    )
   }
 
-  const now = new Date()
-  const amzDate = now
-    .toISOString()
-    .replace(/[-:]/g, '')
-    .replace(/\.\d{3}/, '') // yyyyMMddTHHmmssZ
-  const dateStamp = amzDate.slice(0, 8)
-  const region = sdk.region ?? 'us-east-1'
-  const payloadHash = createHash('sha256').update(body).digest('hex')
-  const host = endpoint.replace(/^https?:\/\//, '')
-  const path = `/${bucket}/${key}`
+  const url = /^https?:\/\//.test(form.host)
+    ? form.host
+    : `https://${form.host.replace(/^\/+/, '')}`
+  const contentType = upload.ContentType || 'application/octet-stream'
 
-  // 按字母序排列的签名头（c < d < h < s：content-sha256 < date < host < security-token）
-  const headers: Record<string, string> = {
-    'x-amz-content-sha256': payloadHash,
-    'x-amz-date': amzDate,
-    host,
-    'x-amz-security-token': sdk.sessionToken ?? '',
-  }
-  const contentType = upload.ContentType
-  if (contentType) headers['Content-Type'] = contentType
-  if (upload.ContentDisposition) headers['Content-Disposition'] = upload.ContentDisposition
+  const fd = new FormData()
+  fd.append('key', upload.Key)
+  fd.append('OSSAccessKeyId', form.accessKeyId)
+  fd.append('policy', form.policy)
+  fd.append('Signature', form.signature)
+  fd.append('Content-Type', contentType)
+  if (upload.ContentDisposition) fd.append('Content-Disposition', upload.ContentDisposition)
+  // file 域必须放最后（OSS PostObject 约定：file 之前为签名覆盖的表单域）
+  fd.append('file', new Blob([new Uint8Array(body)], { type: contentType }), 'file')
 
-  const signedHeaderNames = Object.keys(headers)
-    .map((h) => h.toLowerCase())
-    .sort()
-  const signedHeaders = signedHeaderNames.join(';')
-  const canonicalHeaders = signedHeaderNames.map((h) => `${h}:${headers[h]}\n`).join('')
-
-  const canonicalRequest = [
-    'PUT',
-    path,
-    '', // 无查询串
-    canonicalHeaders,
-    signedHeaders,
-    payloadHash,
-  ].join('\n')
-  const scope = `${dateStamp}/${region}/s3/aws4_request`
-  const stringToSign = [
-    'AWS4-HMAC-SHA256',
-    amzDate,
-    scope,
-    createHash('sha256').update(canonicalRequest).digest('hex'),
-  ].join('\n')
-
-  const hmac = (key: Buffer | string, data: string) =>
-    createHmac('sha256', key).update(data).digest()
-  const kDate = hmac(`AWS4${sdk.secretAccessKey ?? ''}`, dateStamp)
-  const kRegion = hmac(kDate, region)
-  const kService = hmac(kRegion, 's3')
-  const kSigning = hmac(kService, 'aws4_request')
-  const signature = createHmac('sha256', kSigning).update(stringToSign).digest('hex')
-
-  const res = await fetchFn(`${endpoint}${path}`, {
-    method: 'PUT',
-    headers: {
-      ...headers,
-      Authorization: `AWS4-HMAC-SHA256 Credential=${sdk.accessKeyId ?? ''}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-    },
-    body: new Uint8Array(body),
-  })
+  const res = await fetchFn(url, { method: 'POST', body: fd })
   if (!res.ok) {
     const text = await res.text().catch(() => '')
     throw new Error(`文件上传失败 HTTP ${res.status}${text ? `：${text.slice(0, 200)}` : ''}`)
@@ -222,7 +196,7 @@ export const s3Upload = async (
 }
 
 /**
- * 上传本地文件为任务附件：upload-token → SigV4 直传 → 返回文件 token。
+ * 上传本地文件为任务附件：upload-token → OSS 表单直传 → 返回文件 token。
  * @param options 见 UploadTaskFileOptions
  * @returns 文件 token（配合 addTaskComment 的 fileTokens 使用）
  */
@@ -244,6 +218,6 @@ export const uploadTaskFile = async (options: UploadTaskFileOptions): Promise<st
     },
     { requestFn: options.requestFn },
   )
-  await s3Upload(cred, body, options.fetchFn)
+  await ossFormUpload(cred, body, options.fetchFn)
   return cred.token
 }

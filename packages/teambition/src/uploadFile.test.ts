@@ -1,25 +1,27 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { guessMimeType, createUploadToken, s3Upload, uploadTaskFile } from './uploadFile'
+import { guessMimeType, createUploadToken, ossFormUpload, uploadTaskFile } from './uploadFile'
 
-/** 固定凭证（mock upload-token 响应）。 */
+/** 固定凭证（mock upload-token 响应，host 不带协议头——对齐线上真实形态）。 */
 const CRED = {
   token: 'file-token-1',
   upload: {
     Bucket: 'tb-bucket',
     Key: 'objects/task/abc/screenshot.png',
     ContentType: 'image/png',
+    ContentDisposition: "attachment; filename='screenshot.png'",
   },
   sdk: {
-    endpoint: 'https://s3.example.com',
-    region: 'cn-hangzhou',
+    endpoint: 'oss-cn-zhangjiakou.aliyuncs.com',
+  },
+  uploadFormData: {
+    host: 'https://tb-bucket.oss-cn-zhangjiakou.aliyuncs.com',
+    policy: 'POLICY_BASE64',
+    signature: 'SIG',
     accessKeyId: 'AKID',
-    secretAccessKey: 'SECRET',
-    sessionToken: 'STS',
   },
 }
 
@@ -52,6 +54,7 @@ test('createUploadToken：透传参数并返回凭证，接口错误抛错', asy
   assert.equal(capturedBody.scope, 'task:t1')
   assert.equal(capturedBody.category, 'attachment')
   assert.equal(cred.token, 'file-token-1')
+  assert.equal(cred.form.policy, 'POLICY_BASE64')
 
   await assert.rejects(
     createUploadToken(
@@ -68,38 +71,63 @@ test('createUploadToken：透传参数并返回凭证，接口错误抛错', asy
   )
 })
 
-test('s3Upload：SigV4 请求头齐全（authorization/content-sha256/security-token）且 URL 为 path-style', async () => {
+test('ossFormUpload：POST multipart 表单（host 补协议头、file 域最后、不手动设 Content-Type）', async () => {
   let calledUrl = ''
-  let calledHeaders: Record<string, string> = {}
-  await s3Upload({ upload: CRED.upload, sdk: CRED.sdk }, Buffer.from('abc'), async (url, init) => {
-    calledUrl = String(url)
-    calledHeaders = (init?.headers ?? {}) as Record<string, string>
-    return { ok: true, status: 200 } as Response
-  })
-  assert.equal(calledUrl, 'https://s3.example.com/tb-bucket/objects/task/abc/screenshot.png')
-  assert.match(calledHeaders['x-amz-date'] ?? '', /^\d{8}T\d{6}Z$/)
-  assert.equal(
-    calledHeaders['x-amz-content-sha256'],
-    createHash('sha256').update('abc').digest('hex'),
+  let method = ''
+  let initHeaders: unknown
+  let fd!: FormData
+  await ossFormUpload(
+    { upload: CRED.upload, form: { ...CRED.uploadFormData, host: '//tb-bucket.oss.example.com' } },
+    Buffer.from('abc'),
+    async (url, init) => {
+      calledUrl = String(url)
+      method = init?.method ?? ''
+      initHeaders = init?.headers
+      fd = init?.body as FormData
+      return { ok: true, status: 204 } as Response
+    },
   )
-  assert.equal(calledHeaders['x-amz-security-token'], 'STS')
-  assert.equal(calledHeaders['Content-Type'], 'image/png')
-  const auth = calledHeaders.Authorization ?? ''
-  assert.match(auth, /^AWS4-HMAC-SHA256 Credential=AKID\/\d{8}\/cn-hangzhou\/s3\/aws4_request, /)
-  assert.match(
-    auth,
-    /SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, /,
-  )
-  assert.match(auth, /Signature=[0-9a-f]{64}$/)
+  assert.equal(calledUrl, 'https://tb-bucket.oss.example.com')
+  assert.equal(method, 'POST')
+  // Content-Type 由 fetch 按 multipart 边界生成，不手动设置
+  assert.equal(initHeaders, undefined)
+  assert.equal(fd.get('key'), 'objects/task/abc/screenshot.png')
+  assert.equal(fd.get('OSSAccessKeyId'), 'AKID')
+  assert.equal(fd.get('policy'), 'POLICY_BASE64')
+  assert.equal(fd.get('Signature'), 'SIG')
+  assert.equal(fd.get('Content-Type'), 'image/png')
+  assert.equal(fd.get('Content-Disposition'), "attachment; filename='screenshot.png'")
+  // OSS PostObject 约定：file 之前为签名覆盖的表单域，file 必须最后
+  const keys = Array.from(fd.keys())
+  assert.equal(keys.indexOf('file'), keys.length - 1)
+  const file = fd.get('file') as File
+  assert.equal(file.name, 'file')
+  assert.equal(file.type, 'image/png')
+  assert.equal(Buffer.from(await file.arrayBuffer()).toString(), 'abc')
 })
 
-test('s3Upload：非 2xx 抛错', async () => {
+test('ossFormUpload：凭证缺表单直传字段抛错', async () => {
   await assert.rejects(
-    s3Upload({ upload: CRED.upload, sdk: CRED.sdk }, Buffer.from('abc'), (async () => ({
-      ok: false,
-      status: 403,
-      text: async () => 'denied',
-    })) as never),
+    ossFormUpload(
+      { upload: CRED.upload, form: { host: 'https://tb-bucket.oss.example.com' } },
+      Buffer.from('abc'),
+      (async () => ({ ok: true, status: 204 })) as never,
+    ),
+    /缺少表单直传字段/,
+  )
+})
+
+test('ossFormUpload：非 2xx 抛错', async () => {
+  await assert.rejects(
+    ossFormUpload(
+      { upload: CRED.upload, form: CRED.uploadFormData },
+      Buffer.from('abc'),
+      (async () => ({
+        ok: false,
+        status: 403,
+        text: async () => 'denied',
+      })) as never,
+    ),
     /HTTP 403/,
   )
 })
