@@ -12,6 +12,13 @@ export { getTaskDetail } from './getTaskDetail'
 export { getTaskById } from './getTaskById'
 export { getTaskTfs, listTaskTfs } from './getTaskTfs'
 export { updateTaskTfs, updateTaskTfsByName, type UpdateTaskTfsPayload } from './updateTaskTfs'
+export {
+  updateTaskExecutor,
+  getTaskExecutor,
+  type UpdateTaskExecutorOptions,
+  type UpdateTaskExecutorResult,
+  type UpdateTaskExecutorRequestFn,
+} from './updateTaskExecutor'
 export { searchScenarioFieldConfig } from './searchScenarioFieldConfig'
 export {
   searchCustomfields,

@@ -1,5 +1,5 @@
 /**
- * teambition 域工具（18 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、创建任务/缺陷、附件直链（任务富文本/评论区）、评论读/写、状态流转、缺陷原因回写、测试计划与执行用例查询/状态流转/评论/缺陷关联。
+ * teambition 域工具（19 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、创建任务/缺陷、附件直链（任务富文本/评论区）、评论读/写、状态流转、执行人修改、缺陷原因回写、测试计划与执行用例查询/状态流转/评论/缺陷关联。
  * 核心逻辑直接 import 脚本模块（进程内调用，无子进程）。
  * 全部原子工具：显式传参（短编号或 taskId），不依赖任务目录元数据。
  */
@@ -18,6 +18,7 @@ import { downloadCommentFiles } from '../cli/scripts/downloadCommentFiles'
 import { getTaskCommentsForTask } from '../cli/scripts/getTaskComments'
 import { addTaskCommentTool } from '../cli/scripts/addTaskComment'
 import { updateTaskStatus } from '../cli/scripts/updateTaskTfs'
+import { updateTaskExecutorTool } from '../cli/scripts/updateTaskExecutor'
 import { updateDefectReasonTool } from '../cli/scripts/updateDefectReason'
 import { createTaskTool } from '../cli/scripts/createTask'
 import { listTestplansTool } from '../cli/scripts/listTestplans'
@@ -294,6 +295,24 @@ export function registerTeambitionTools(server: McpServer): void {
     },
     async ({ tbId, taskId, status, note, list }) =>
       call(() => updateTaskStatus({ tbId, taskId, status, note, list })),
+  )
+
+  server.registerTool(
+    'tb_update_task_executor',
+    {
+      description: `修改 Teambition 任务/缺陷的执行人（支持指派或清空）。executorId 支持传 "me"（指派给当前登录用户）、24 位 userId、成员姓名（自动按企业成员解析，同名多候选时报错列出）或 ""（空字符串，清空执行人/未指派）；写入后自动回查任务校验生效。${AT_LEAST_ONE}${LOGIN_HINT}`,
+      inputSchema: {
+        tbId: z.string().optional().describe('任务短编号（形如 OYUZ-1829）'),
+        taskId: z.string().optional().describe(TASK_ID_DESC),
+        executorId: z
+          .string()
+          .describe(
+            '目标执行人：传 "me" 指派给自己，传 24 位 userId 直接指派，传成员姓名自动解析，传 "" 清空执行人（未指派）',
+          ),
+      },
+    },
+    async ({ tbId, taskId, executorId }) =>
+      call(() => updateTaskExecutorTool({ tbId, taskId, executorId })),
   )
 
   server.registerTool(
