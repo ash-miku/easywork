@@ -75,5 +75,30 @@ export {
 } from './comments'
 export { getUserToken, saveUserToken, type UserTokenFile } from './userToken'
 export type { TbTaskTfsNode, TbTaskTfsListItem, TbRtfRenderEntry } from './types'
-export type { TbTestStep, TbTestcase, TbTestplan } from './testcaseTypes'
-export { getTestcases, getTestplans } from './getTestcases'
+export type {
+  TbTestStep,
+  TbTestcaseGroup,
+  TbTestcaseCommongroupRef,
+  TbTestplanSummary,
+  TbTestcaseFlowStatus,
+  TbObjectLink,
+  TbTestcase,
+  ListTestplansOptions,
+  QueryTestplanTestcasesOptions,
+  QueryTestplanTestcasesResult,
+  TestplanGroupsResult,
+  LinkTestcaseToTaskParams,
+  LinkTestcaseToTaskResult,
+} from './testcaseTypes'
+export {
+  TbBusinessError,
+  listTestplans,
+  getTestplanGroups,
+  queryTestplanTestcases,
+  listTestcaseFlowStatuses,
+  listTestcaseObjectLinks,
+  updateTestcaseFlowStatus,
+  addTestcaseComment,
+  linkTestcaseToTask,
+  type TestcaseRequestFn,
+} from './testcases'

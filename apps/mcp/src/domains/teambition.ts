@@ -1,5 +1,5 @@
 /**
- * teambition 域工具（13 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、创建任务/缺陷、附件直链（任务富文本/评论区）、评论读/写、状态流转、缺陷原因回写。
+ * teambition 域工具（18 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、创建任务/缺陷、附件直链（任务富文本/评论区）、评论读/写、状态流转、缺陷原因回写、测试计划与执行用例查询/状态流转/评论/缺陷关联。
  * 核心逻辑直接 import 脚本模块（进程内调用，无子进程）。
  * 全部原子工具：显式传参（短编号或 taskId），不依赖任务目录元数据。
  */
@@ -20,6 +20,11 @@ import { addTaskCommentTool } from '../cli/scripts/addTaskComment'
 import { updateTaskStatus } from '../cli/scripts/updateTaskTfs'
 import { updateDefectReasonTool } from '../cli/scripts/updateDefectReason'
 import { createTaskTool } from '../cli/scripts/createTask'
+import { listTestplansTool } from '../cli/scripts/listTestplans'
+import { getTestplanCasesTool } from '../cli/scripts/getTestplanCases'
+import { updateTestcaseStatusTool } from '../cli/scripts/updateTestcaseStatus'
+import { addTestcaseCommentTool } from '../cli/scripts/addTestcaseComment'
+import { linkTestcaseDefectTool } from '../cli/scripts/linkTestcaseDefect'
 
 const LOGIN_HINT = '若返回鉴权/未登录错误，请调用本工具。'
 
@@ -233,21 +238,32 @@ export function registerTeambitionTools(server: McpServer): void {
   server.registerTool(
     'tb_add_task_comment',
     {
-      description: `在指定 Teambition 任务下发表评论（markdown）。用于任务留痕、进展同步等场景。可用 files 附带附件（filename + contentBase64），自动上传为评论附件。@ 规则：正文里以 @ 提及任何成员时，必须同步把对方的 Teambition userId 传入 mentionUserIds——正文只写 @文本 不生效，也不会触发钉钉私信；传了 mentionUserIds 默认同时钉钉私聊提醒对方（isDingtalkPM，默认 true）。${AT_LEAST_ONE}${LOGIN_HINT}`,
+      description: `在指定 Teambition 任务下发表评论（markdown）。用于任务留痕、进展同步、缺陷附带截图/日志等场景。可用 files 附带附件，支持两种形态：{ filePath, filename? }（本地文件路径，推荐用于截图/大文件，避免 base64 占用上下文）或 { filename, contentBase64 }，自动上传为评论附件。@ 规则：正文里以 @ 提及任何成员时，必须同步把对方的 Teambition userId 传入 mentionUserIds——正文只写 @文本 不生效，也不会触发钉钉私信；传了 mentionUserIds 默认同时钉钉私聊提醒对方（isDingtalkPM，默认 true）。${AT_LEAST_ONE}${LOGIN_HINT}`,
       inputSchema: {
         tbId: z.string().optional().describe('任务短编号（形如 LTNQ-19995）'),
         taskId: z.string().optional().describe(TASK_ID_DESC),
         content: z.string().describe('评论正文（支持 markdown）'),
         files: z
           .array(
-            z.object({
-              filename: z.string().describe('文件名（含扩展名）'),
-              contentBase64: z.string().describe('文件内容（base64）'),
-            }),
+            z.union([
+              z.object({
+                filePath: z
+                  .string()
+                  .describe('本地文件路径（推荐，自动读取并校验大小，避免 base64 膨胀）'),
+                filename: z
+                  .string()
+                  .optional()
+                  .describe('可选，上传展示文件名（缺省取 filePath 文件名）'),
+              }),
+              z.object({
+                filename: z.string().describe('文件名（含扩展名）'),
+                contentBase64: z.string().describe('文件内容（base64）'),
+              }),
+            ]),
           )
           .optional()
           .describe(
-            '附件内容列表（可选，截图/附件），逐个上传为评论附件；需应用开通 tb-core:teambition:file:create 权限',
+            '附件列表（可选，截图/日志），逐个上传为评论附件；需应用开通 tb-core:teambition:file:create 权限',
           ),
         mentionUserIds: z
           .array(z.string())
@@ -298,5 +314,106 @@ export function registerTeambitionTools(server: McpServer): void {
     },
     async ({ tbId, taskId, reason, fieldId }) =>
       call(() => updateDefectReasonTool({ tbId, taskId, reason, fieldId })),
+  )
+
+  server.registerTool(
+    'tb_list_testplans',
+    {
+      description: `列出 Teambition 项目下的测试计划（testplan）列表，返回 id、name、起止时间与挂起状态。支持传 projectId 或项目短编号前缀（如 OYUZ，自动解析），可用 q 按计划名模糊过滤。拿到 testplanId 后配合 tb_get_testplan_cases 拉取计划内执行用例。${LOGIN_HINT}`,
+      inputSchema: {
+        projectId: z
+          .string()
+          .describe('项目 ID（tb_list_my_projects 返回）或项目短编号前缀（如 OYUZ、LTNQ）'),
+        q: z.string().optional().describe('测试计划名称模糊过滤关键字（缺省返回全部）'),
+        includeSuspended: z
+          .boolean()
+          .optional()
+          .describe('是否包含已暂停/挂起的测试计划（默认 false）'),
+      },
+    },
+    async ({ projectId, q, includeSuspended }) =>
+      call(() => listTestplansTool({ projectId, q, includeSuspended })),
+  )
+
+  server.registerTool(
+    'tb_get_testplan_cases',
+    {
+      description: `查询 Teambition 测试计划下的执行测试用例列表（自动翻页并合并分组路径与工作流状态名）。保留前置条件、测试步骤（desc/expected/actual/resultStatus）、优先级、执行人、自定义字段与 flowstatusId/flowStatusName；支持按 module、statuses（中文状态名或 ID，逗号分隔）、executorId（支持 "me"）、caseIds 过滤。includeLinks 默认 false（避免大计划 N+1），设为 true 时并发拉取每条命中用例的关联对象（如已关联缺陷）。配合 tb_list_testplans 获取 testplanId；状态流转用 tb_update_testcase_status，关联缺陷用 tb_link_testcase_defect。${LOGIN_HINT}`,
+      inputSchema: {
+        projectId: z.string().describe('项目 ID 或项目短编号前缀（如 OYUZ）'),
+        testplanId: z.string().describe('测试计划 ID（tb_list_testplans 返回）'),
+        module: z
+          .string()
+          .optional()
+          .describe('按模块/分组路径模糊过滤（逗号分隔多关键字，命中任一即保留）'),
+        statuses: z
+          .string()
+          .optional()
+          .describe('逗号分隔测试工作流状态名或 ID（如 待评审,执行中,未通过）'),
+        executorId: z
+          .string()
+          .optional()
+          .describe('按执行人 userId 过滤（传 "me" 匹配当前登录用户）'),
+        caseIds: z
+          .union([z.array(z.string()), z.string()])
+          .optional()
+          .describe('精确过滤指定执行用例 ID（数组或逗号分隔字符串）'),
+        includeLinks: z
+          .boolean()
+          .optional()
+          .describe('是否并发拉取命中用例的关联对象列表（默认 false）'),
+      },
+    },
+    async (args) => call(() => getTestplanCasesTool(args)),
+  )
+
+  server.registerTool(
+    'tb_update_testcase_status',
+    {
+      description: `流转 Teambition 测试计划执行用例的工作流状态（如「执行中」「阻塞」「已通过」「未通过」），按项目测试工作流自动解析状态名与 flowStatusId。不确定可用状态时传 list=true 只读查询项目全部测试状态节点。${LOGIN_HINT}`,
+      inputSchema: {
+        projectId: z.string().describe('项目 ID 或项目短编号前缀（如 OYUZ）'),
+        testplanId: z.string().describe('测试计划 ID'),
+        testcaseId: z.string().optional().describe('执行用例 ID（list=true 仅查状态列表时可省略）'),
+        status: z
+          .string()
+          .optional()
+          .describe('目标状态名或 flowStatusId（如 执行中/阻塞/已通过/未通过）'),
+        list: z
+          .boolean()
+          .optional()
+          .describe('仅查询项目可用的测试工作流状态列表（只读，不需要 status）'),
+      },
+    },
+    async (args) => call(() => updateTestcaseStatusTool(args)),
+  )
+
+  server.registerTool(
+    'tb_add_testcase_comment',
+    {
+      description: `在 Teambition 测试计划执行用例下发表纯文本评论（最长 10000 字符）。用于记录执行摘要、关联缺陷短编号与链接等留痕信息；注意 Teambition OpenAPI 用例评论不支持附件且无读取评论接口，截图/日志附件请挂在缺陷任务的评论下（tb_add_task_comment）。${LOGIN_HINT}`,
+      inputSchema: {
+        projectId: z.string().describe('项目 ID 或项目短编号前缀（如 OYUZ）'),
+        testplanId: z.string().describe('测试计划 ID'),
+        testcaseId: z.string().describe('执行用例 ID'),
+        content: z.string().describe('纯文本评论内容（1~10000 字符）'),
+      },
+    },
+    async (args) => call(() => addTestcaseCommentTool(args)),
+  )
+
+  server.registerTool(
+    'tb_link_testcase_defect',
+    {
+      description: `把 Teambition 测试计划执行用例与缺陷/任务建立关联。优先调用执行用例侧原生 objectlink/create；若当前应用未开通 testcase:objectlink:create（403/00005），自动降级走任务侧 POST /v3/task/{taskId}/objectlinks（linkedType="testcase"）并在返回中通过 linkMethod 与 warning 明确提示。${AT_LEAST_ONE}${LOGIN_HINT}`,
+      inputSchema: {
+        projectId: z.string().describe('项目 ID 或项目短编号前缀（如 OYUZ）'),
+        testplanId: z.string().describe('测试计划 ID'),
+        testcaseId: z.string().describe('执行用例 ID'),
+        tbId: z.string().optional().describe('缺陷/任务短编号（如 OYUZ-1728）'),
+        taskId: z.string().optional().describe(TASK_ID_DESC),
+      },
+    },
+    async (args) => call(() => linkTestcaseDefectTool(args)),
   )
 }

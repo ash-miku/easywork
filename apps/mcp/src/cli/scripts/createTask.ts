@@ -20,6 +20,7 @@ import {
   type TbProjectTag,
 } from '@easywork/teambition'
 import { buildTaskUrl } from '../utils/buildTaskUrl'
+import { resolveProjectId } from '../utils/resolveProjectId'
 import { composeShortId, pickSfcTypes } from './queryTasks'
 
 /** createTask 工具 options。 */
@@ -75,8 +76,6 @@ const DEFAULT_DEPS: CreateTaskDeps = {
   searchScenarioFieldConfig,
 }
 
-const PREFIX_RE = /^[A-Za-z]+$/
-
 const PRIORITY_NAME_MAP: Record<string, number> = {
   较低: -10,
   低: -10,
@@ -108,47 +107,13 @@ export function parsePriority(raw: string | number): number {
 }
 
 /**
- * 解析项目 ID 与短编号前缀：纯字母按参与项目的 uniqueIdPrefix 匹配，否则视为 projectId。
+ * 解析项目 ID 与短编号前缀：复用公共 resolveProjectId 并反查 uniqueIdPrefix。
  */
 async function resolveProject(
   projectIdOrPrefix: string,
   deps: CreateTaskDeps,
 ): Promise<{ projectId: string; uniqueIdPrefix?: string }> {
-  const input = String(projectIdOrPrefix ?? '').trim()
-  if (!input) throw new Error('缺少必填参数：projectId')
-
-  if (PREFIX_RE.test(input)) {
-    const upper = input.toUpperCase()
-    const joinedIds = await deps.listUserJoinedProjectIds()
-    const projects = joinedIds.length
-      ? (await deps.queryProjects({ projectIds: joinedIds })).filter(
-          (p) => !p.isArchived && !p.isTemplate,
-        )
-      : []
-    const hits = projects.filter((p) => p.uniqueIdPrefix?.trim().toUpperCase() === upper)
-    if (hits.length === 1) {
-      return { projectId: hits[0].id, uniqueIdPrefix: hits[0].uniqueIdPrefix?.trim().toUpperCase() }
-    }
-    const candidates = projects
-      .map((p) => `${p.name}(prefix=${p.uniqueIdPrefix || '无'}, id=${p.id})`)
-      .join('；')
-    if (hits.length > 1) {
-      throw new Error(`前缀「${upper}」命中多个项目，请直接传 projectId：${candidates}`)
-    }
-    throw new Error(`未找到短编号前缀为「${upper}」的项目；当前参与项目：${candidates || '无'}`)
-  }
-
-  let uniqueIdPrefix: string | undefined
-  try {
-    const [proj] = await deps.queryProjects({ projectIds: [input] })
-    const p = proj?.uniqueIdPrefix?.trim()
-    if (p && PREFIX_RE.test(p)) uniqueIdPrefix = p.toUpperCase()
-  } catch (err) {
-    console.error(
-      `反查项目短编号前缀失败（不影响建单，返回将不含 tbId）：${err instanceof Error ? err.message : err}`,
-    )
-  }
-  return { projectId: input, uniqueIdPrefix }
+  return resolveProjectId(projectIdOrPrefix, { lookupPrefix: true }, deps)
 }
 
 /**

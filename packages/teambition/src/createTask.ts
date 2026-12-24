@@ -91,7 +91,10 @@ export const createTask = async (
 
   const body: Record<string, unknown> = { projectId, content }
   if (payload.note !== undefined) body.note = payload.note
-  if (payload.rtfValueToken) body.rtfValueToken = payload.rtfValueToken
+  if (payload.rtfValueToken) {
+    body.noteRenderMode = 'rtf'
+    body.noteRtfValueToken = payload.rtfValueToken
+  }
   if (payload.scenariofieldconfigId) body.scenariofieldconfigId = payload.scenariofieldconfigId
   if (payload.sprintId) body.sprintId = payload.sprintId
   if (payload.executorId) body.executorId = payload.executorId

@@ -71,4 +71,9 @@ fix 类修复完成 → 'tb_update_defect_reason' 回写根因与修复方案。
    分支命名遵循项目规范 '<type>-<迭代版本>-<短编号>'（如 fix-6.1.0-OYUZ-659；dev 类对称为 dev-6.1.0-OYUZ-1542）：迭代版本段直接取迭代名；组内多个任务时分支只带主短编号（组内首个），其余编号进 commit 与 MR 标题。基底必须用 'origin/release-<迭代版本>'（本地常无该分支，裸名会 invalid reference）；worktree 目录放仓库同级（不嵌套进仓库，避免被 lint / 全文检索递归遍历）。各 worktree 独立完成 修复→门禁→commit→push→MR→评审修改（'gl_mr_threads' / 'gl_reply_thread'），互不切换等待；'.yunqudev/reviews/' 门禁报告随 worktree 天然隔离；node 项目在 worktree 内重装依赖（pnpm install，store 硬链接很快）；全部合并后 'git worktree remove' 清理。commit 粒度：一组一个 commit（组本身已是根因簇或同容器簇，语义完整），首行 '<ticket>' 位写组内全部短编号（空格分隔），footer 逐任务附 'TB-LINK:'；MR 标题含组内全部短编号——合并后 webhook 按标题批量自动流转。组间改到同一文件时后合并组 rebase 目标分支解冲突（按改动面分组正常不会撞）。仅单组时直接在当前工作区完成，无需 worktree。
    跨仓库组（前端 / 后端 / parsers）：每个涉及的仓库各开一个 worktree、各一分支一 MR，全部 MR 标题带同一批短编号——webhook 聚合门保证同短编号的全部关联 MR 合并后才流转状态（未合并完时每次合并只评论等待清单）；合并顺序按依赖方向（被依赖方先合，如 parsers → 后端 → 前端）；门禁按仓库独立过。
 5. 收尾（逐任务，MR 创建后即可开始，不等合并）：'tb_add_task_comment' 留痕 MR 链接（@ 合并人规则同第 1 节）；跨仓库组的各仓库 MR 由 webhook 聚合门评论逐次留痕（等待清单/最终流转），收尾评论可按需汇总；fix 类用 'tb_update_defect_reason' 回写根因（同组任务共用同一段文案：根因簇写该根因，容器簇写该页面/组件的问题概述；需逐任务区分时按任务回写）；'tb_update_task_status' 逐任务流转'阻塞'，或依赖 webhook 合并后自动流转（二选一）。
+
+## 8. 测试计划与执行用例联动
+
+- 定位与查询：'tb_list_testplans' 查项目测试计划 → 'tb_get_testplan_cases' 按 module/statuses/executorId/caseIds 筛选执行用例（大计划默认 includeLinks=false，按需开启并发拉取关联缺陷）。
+- 失败提缺陷与回写：'tb_create_task' 创建缺陷 → 'tb_add_task_comment' 用 files[].filePath 上传截图/日志附件（默认不传 mentionUserIds 防钉钉私信骚扰） → 'tb_link_testcase_defect' 关联用例与缺陷（若返回 task_objectlink_fallback 降级，建议同步用 'tb_add_testcase_comment' 记录缺陷短号与链接） → 'tb_update_testcase_status' 流转用例状态（可用 list=true 先查状态清单）。
 `
