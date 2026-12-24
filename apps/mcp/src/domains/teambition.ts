@@ -302,7 +302,7 @@ export function registerTeambitionTools(server: McpServer): void {
     {
       description: `修改 Teambition 任务/缺陷的执行人（支持指派或清空）。executorId 支持传 "me"（指派给当前登录用户）、24 位 userId、成员姓名（自动按企业成员解析，同名多候选时报错列出）或 ""（空字符串，清空执行人/未指派）；写入后自动回查任务校验生效。${AT_LEAST_ONE}${LOGIN_HINT}`,
       inputSchema: {
-        tbId: z.string().optional().describe('任务短编号（形如 OYUZ-1829）'),
+        tbId: z.string().optional().describe('任务短编号（形如 PROJ-101）'),
         taskId: z.string().optional().describe(TASK_ID_DESC),
         executorId: z
           .string()

@@ -15,7 +15,7 @@ import {
 
 /** tb_update_task_executor 工具入参。 */
 export interface UpdateTaskExecutorToolOptions {
-  /** 可选。任务短编号（如 OYUZ-1829）；与 taskId 至少提供一个 */
+  /** 可选。任务短编号（如 PROJ-101）；与 taskId 至少提供一个 */
   tbId?: string
   /** 可选。任务长 id（优先于 tbId） */
   taskId?: string
@@ -23,7 +23,7 @@ export interface UpdateTaskExecutorToolOptions {
    * 必填。目标执行人：
    * - "me"：指派给当前登录用户
    * - 24 位 userId：直接指派
-   * - 成员姓名（如 "鲍杰"）：自动按企业成员解析（多候选时报错列候选）
+   * - 成员姓名（如 "张三"）：自动按企业成员解析（多候选时报错列候选）
    * - ""（空字符串）：清空执行人（设为未指派）
    */
   executorId: string

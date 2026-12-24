@@ -5,7 +5,7 @@ easywork 研发工具集 monorepo（pnpm workspace，Node ≥20，全包 ESM）�
 ## 结构
 
 - `packages/teambition` `packages/gitlab` `packages/figma` `packages/dingtalk` — API 客户端库（零运行时依赖，无构建步骤，被 esbuild 直接引用源码）
-- `apps/mcp` — **easywork-mcp**：研发 MCP server（stdio，35 个原子工具），发布到 npm（`npx -y easywork-mcp`）
+- `apps/mcp` — **easywork-mcp**：研发 MCP server（stdio，36 个原子工具），发布到 npm（`npx -y easywork-mcp`）
 - `apps/webhook` — GitLab MR 合并 → Teambition 任务状态联动服务（Fastify）
 - `apps/teambition-oauth-server` — Teambition + GitLab OAuth token 兑换/刷新服务（MCP login 的 broker，独立部署）
 

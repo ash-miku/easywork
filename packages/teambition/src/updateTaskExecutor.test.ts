@@ -7,7 +7,7 @@ test('updateTaskExecutor：指派具体执行人并解析返回结果', async ()
   let capturedOpts: Record<string, unknown> | undefined
   const res = await updateTaskExecutor(
     'task-1',
-    '5fbde34341cc7148e5ea3c01',
+    '111111111111111111111111',
     undefined,
     async (path, opts) => {
       capturedPath = path
@@ -17,7 +17,7 @@ test('updateTaskExecutor：指派具体执行人并解析返回结果', async ()
         errorCode: '',
         errorMessage: '',
         result: {
-          executorId: '5fbde34341cc7148e5ea3c01',
+          executorId: '111111111111111111111111',
           updated: '2026-12-24T06:58:20.024Z',
         },
       }
@@ -26,10 +26,10 @@ test('updateTaskExecutor：指派具体执行人并解析返回结果', async ()
 
   assert.equal(capturedPath, '/v3/task/task-1/executor')
   assert.equal(capturedOpts?.method, 'PUT')
-  assert.deepEqual(capturedOpts?.body, { executorId: '5fbde34341cc7148e5ea3c01' })
+  assert.deepEqual(capturedOpts?.body, { executorId: '111111111111111111111111' })
   assert.deepEqual(res, {
     taskId: 'task-1',
-    executorId: '5fbde34341cc7148e5ea3c01',
+    executorId: '111111111111111111111111',
     updated: '2026-12-24T06:58:20.024Z',
   })
 })
