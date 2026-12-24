@@ -13,4 +13,10 @@ export interface MergeRequestInfo {
   source_branch: string
   description?: string
   web_url?: string
+  assignee?: MergeMember | null
+  assignees?: MergeMember[]
+  reviewers?: MergeMember[]
+  squash?: boolean
+  remove_source_branch?: boolean
+  labels?: string[]
 }

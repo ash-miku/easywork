@@ -12,7 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createMcpServer } from '../src/index.js'
 
-/** 预期的 36 个原子工具全名单（上游 28 个 + 本地 gl_list_mrs、tb_create_task、tb_update_task_executor 及 5 个测试计划/用例工具）。 */
+/** 预期的 37 个原子工具全名单（上游 28 个 + 本地 gl_list_mrs、gl_update_mr、tb_create_task、tb_update_task_executor 及 5 个测试计划/用例工具）。 */
 const EXPECTED_TOOLS = [
   'tb_login',
   'tb_list_my_projects',
@@ -38,6 +38,7 @@ const EXPECTED_TOOLS = [
   'gl_list_mrs',
   'gl_create_mr',
   'gl_get_mr',
+  'gl_update_mr',
   'gl_list_commits',
   'gl_mr_threads',
   'gl_reply_thread',
@@ -62,7 +63,7 @@ async function makePair(): Promise<Client> {
   return client
 }
 
-test('全部 36 个原子工具注册', async () => {
+test('全部 37 个原子工具注册', async () => {
   const client = await makePair()
   const res = await client.listTools()
   const names = res.tools.map((t) => t.name).sort()
@@ -80,6 +81,7 @@ test('全部 36 个原子工具注册', async () => {
     'gl_merge_members',
     'gl_create_mr',
     'gl_get_mr',
+    'gl_update_mr',
     'gl_list_commits',
     'gl_mr_threads',
     'gl_reply_thread',

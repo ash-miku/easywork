@@ -1,5 +1,5 @@
 /**
- * gitlab 域工具（8 个）：登录、成员查询、MR 列表/创建/查询、commit 列表、评审讨论拉取与回复。
+ * gitlab 域工具（9 个）：登录、成员查询、MR 列表/创建/查询/更新、commit 列表、评审讨论拉取与回复。
  * 核心逻辑直接 import 脚本模块（进程内调用，无子进程）。支持显式传 projectId 或缺省从当前仓库 git origin 推断。
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -9,6 +9,7 @@ import { isHttpMode } from '../httpTransport'
 import { loginGitlab, startLoginGitlab, pollLoginGitlab } from '../cli/scripts/login-gitlab'
 import { listMergeMembers } from '../cli/scripts/gitlabMergeMembers'
 import { createGitlabMr, listBranchCommits } from '../cli/scripts/createMr'
+import { updateGitlabMr } from '../cli/scripts/updateMr'
 import { getGitlabMrInfo } from '../cli/scripts/getGitlabMR'
 import { listGitlabMrs } from '../cli/scripts/listGitlabMRs'
 import { getMrThreads } from '../cli/scripts/getMrThreads'
@@ -146,6 +147,40 @@ export function registerGitlabTools(server: McpServer): void {
     },
     async ({ mrIid, projectId, includeImages }) =>
       call(() => getGitlabMrInfo({ mrIid, projectId, includeImages })),
+  )
+
+  server.registerTool(
+    'gl_update_mr',
+    {
+      description: `更新指定 GitLab Merge Request（PUT /api/v4/projects/:id/merge_requests/:iid）：支持修改标题、描述、指派人（assigneeId 传 0 取消指派 / assigneeIds）、评审人（reviewerIds）、目标分支、squash、合并后删源分支、标签或开关状态（close/reopen）。未传字段保持原值不变；至少提供一个待更新字段。可传 projectId 跨项目更新，缺省按当前仓库 origin 定位。${LOGIN_HINT}`,
+      inputSchema: {
+        projectId: projectIdSchema,
+        iid: z.number().describe('MR 的 iid（项目内编号，正整数）'),
+        title: z.string().optional().describe('新 MR 标题'),
+        description: z.string().optional().describe('新 MR 描述（传空字符串可清空）'),
+        assigneeId: z
+          .number()
+          .optional()
+          .describe('指派人用户 id（gl_merge_members 查询；传 0 取消指派）'),
+        assigneeIds: z
+          .array(z.number())
+          .optional()
+          .describe('多指派人用户 id 列表（传 [] 清空；与 assigneeId 互斥）'),
+        reviewerIds: z.array(z.number()).optional().describe('评审人用户 id 列表（传 [] 清空）'),
+        targetBranch: z.string().optional().describe('新目标分支'),
+        squash: z.boolean().optional().describe('合并时是否 squash'),
+        removeSourceBranch: z.boolean().optional().describe('合并后是否删除源分支'),
+        labels: z
+          .union([z.array(z.string()), z.string()])
+          .optional()
+          .describe('标签列表（字符串数组或逗号分隔字符串；传 [] 或 "" 清空）'),
+        stateEvent: z
+          .enum(['close', 'reopen'])
+          .optional()
+          .describe('MR 状态变更事件：close（关闭）/ reopen（重新打开）'),
+      },
+    },
+    async (args) => call(() => updateGitlabMr(args)),
   )
 
   server.registerTool(

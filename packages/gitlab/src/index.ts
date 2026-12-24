@@ -25,6 +25,13 @@ export { getMergeRequestDetail, type MergeRequestDetail } from './getMergeReques
 export { getMergeRequestCommits, type MergeRequestCommit } from './getMergeRequestCommits'
 export { compareBranches, type CompareBranchesResult } from './compareBranches'
 export { createMergeRequest, type CreateMergeRequestPayload } from './createMergeRequest'
+export {
+  updateMergeRequest,
+  type UpdateMergeRequestPayload,
+  type UpdateMergeRequestDeps,
+  type UpdatedMergeRequest,
+  type MergeRequestStateEvent,
+} from './updateMergeRequest'
 export type { MergeMember, MergeRequestInfo } from './types'
 export { getMergeRequestDiscussions } from './getMergeRequestDiscussions'
 export type { Discussion, DiscussionNote } from './discussionTypes'
