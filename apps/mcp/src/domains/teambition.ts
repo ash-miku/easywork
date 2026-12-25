@@ -1,5 +1,5 @@
 /**
- * teambition 域工具（19 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、创建任务/缺陷、附件直链（任务富文本/评论区）、评论读/写、状态流转、执行人修改、缺陷原因回写、测试计划与执行用例查询/状态流转/评论/缺陷关联。
+ * teambition 域工具（20 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、创建任务/缺陷、任务标题/备注更新、附件直链（任务富文本/评论区）、评论读/写、状态流转、执行人修改、缺陷原因回写、测试计划与执行用例查询/状态流转/评论/缺陷关联。
  * 核心逻辑直接 import 脚本模块（进程内调用，无子进程）。
  * 全部原子工具：显式传参（短编号或 taskId），不依赖任务目录元数据。
  */
@@ -18,6 +18,7 @@ import { downloadCommentFiles } from '../cli/scripts/downloadCommentFiles'
 import { getTaskCommentsForTask } from '../cli/scripts/getTaskComments'
 import { addTaskCommentTool } from '../cli/scripts/addTaskComment'
 import { updateTaskStatus } from '../cli/scripts/updateTaskTfs'
+import { updateTaskTool } from '../cli/scripts/updateTask'
 import { updateTaskExecutorTool } from '../cli/scripts/updateTaskExecutor'
 import { updateDefectReasonTool } from '../cli/scripts/updateDefectReason'
 import { createTaskTool } from '../cli/scripts/createTask'
@@ -295,6 +296,24 @@ export function registerTeambitionTools(server: McpServer): void {
     },
     async ({ tbId, taskId, status, note, list }) =>
       call(() => updateTaskStatus({ tbId, taskId, status, note, list })),
+  )
+
+  server.registerTool(
+    'tb_update_task',
+    {
+      description: `更新 Teambition 任务/缺陷的标题（content）与/或描述备注（note）。支持按需局部更新：至少提供 content 或 note 之一，未传字段保持原值不变；content 不可为空白；note 支持 markdown（非空时自动经富文本 token 渲染以保留 Teambition 前台样式，传 "" 可清空备注）；写入后自动回查任务校验生效。${AT_LEAST_ONE}${LOGIN_HINT}`,
+      inputSchema: {
+        tbId: z.string().optional().describe('任务短编号（形如 PROJ-101）'),
+        taskId: z.string().optional().describe(TASK_ID_DESC),
+        content: z.string().optional().describe('新任务标题（不可为空白；未传保持原值不变）'),
+        note: z
+          .string()
+          .optional()
+          .describe('新任务描述/备注（支持 markdown；传 "" 清空备注；未传保持原值不变）'),
+      },
+    },
+    async ({ tbId, taskId, content, note }) =>
+      call(() => updateTaskTool({ tbId, taskId, content, note })),
   )
 
   server.registerTool(

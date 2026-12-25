@@ -19,6 +19,17 @@ export {
   type UpdateTaskExecutorResult,
   type UpdateTaskExecutorRequestFn,
 } from './updateTaskExecutor'
+export {
+  updateTaskContent,
+  updateTaskNote,
+  getTaskContentAndNote,
+  type UpdateTaskOptions,
+  type UpdateTaskNoteOptions,
+  type UpdateTaskContentResult,
+  type UpdateTaskNoteResult,
+  type TaskContentAndNote,
+  type UpdateTaskRequestFn,
+} from './updateTask'
 export { searchScenarioFieldConfig } from './searchScenarioFieldConfig'
 export {
   searchCustomfields,

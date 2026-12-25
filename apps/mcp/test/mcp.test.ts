@@ -12,7 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createMcpServer } from '../src/index.js'
 
-/** 预期的 37 个原子工具全名单（上游 28 个 + 本地 gl_list_mrs、gl_update_mr、tb_create_task、tb_update_task_executor 及 5 个测试计划/用例工具）。 */
+/** 预期的 38 个原子工具全名单（上游 28 个 + 本地 gl_list_mrs、gl_update_mr、tb_create_task、tb_update_task、tb_update_task_executor 及 5 个测试计划/用例工具）。 */
 const EXPECTED_TOOLS = [
   'tb_login',
   'tb_list_my_projects',
@@ -26,6 +26,7 @@ const EXPECTED_TOOLS = [
   'tb_download_comment_files',
   'tb_add_task_comment',
   'tb_update_task_status',
+  'tb_update_task',
   'tb_update_task_executor',
   'tb_update_defect_reason',
   'tb_list_testplans',
@@ -63,13 +64,23 @@ async function makePair(): Promise<Client> {
   return client
 }
 
-test('全部 37 个原子工具注册', async () => {
+test('全部 38 个原子工具注册', async () => {
   const client = await makePair()
   const res = await client.listTools()
   const names = res.tools.map((t) => t.name).sort()
   assert.deepEqual(names, [...EXPECTED_TOOLS].sort())
 
   const byName = new Map(res.tools.map((t) => [t.name, t]))
+  const updateTaskSchema = byName.get('tb_update_task')?.inputSchema
+  const updateTaskProps = (updateTaskSchema?.properties ?? {}) as Record<string, unknown>
+  const updateTaskRequired = (updateTaskSchema?.required ?? []) as string[]
+  assert.ok(
+    'tbId' in updateTaskProps &&
+      'taskId' in updateTaskProps &&
+      'content' in updateTaskProps &&
+      'note' in updateTaskProps,
+  )
+  assert.equal(updateTaskRequired.length, 0)
   const listProps = (byName.get('gl_list_mrs')?.inputSchema.properties ?? {}) as Record<
     string,
     unknown
