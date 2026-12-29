@@ -90,6 +90,87 @@ export async function downloadDoc(downloadUrl: string): Promise<string> {
 }
 
 /**
+ * 读取当前登录用户的 unionId 与企业 access_token。
+ * @returns { corpToken, unionId }
+ */
+async function getDingtalkAuth(): Promise<{ corpToken: string; unionId: string }> {
+  const { unionId } = await getDingtalkUserToken()
+  if (!unionId) {
+    throw new Error('缺少 unionId。请重新调 dingtalk_login 工具。')
+  }
+  const { accessToken: corpToken } = await getCorpAccessToken()
+  return { corpToken, unionId }
+}
+
+/**
+ * 根据文档标识或 URL 获取 dentryUuid（GET /v2.0/doc/documents/queryDentryUuid）。
+ *
+ * 支持完整钉钉文档/钉盘/知识库 URL（如 `document/edit?docKey=...`、`document/preview?dentryKey=...`）、
+ * `docKey`、`dentryKey`、`workspaceKey`；不支持纯数字 `dentryId` 及已是 `dentryUuid` 的裸字符串。
+ *
+ * 需要权限：`知识库文档读权限`。
+ *
+ * @param idOrUrl 文档标识或完整 URL
+ * @param corpToken 企业 access_token
+ * @param unionId 操作人 unionId
+ * @returns dentryUuid 字符串
+ */
+export async function resolveDentryUuidByIdOrUrl(
+  idOrUrl: string,
+  corpToken: string,
+  unionId: string,
+): Promise<string> {
+  const params = new URLSearchParams({ idOrUrl, operatorId: unionId })
+  const res = await fetch(
+    `https://api.dingtalk.com/v2.0/doc/documents/queryDentryUuid?${params.toString()}`,
+    { headers: { 'x-acs-dingtalk-access-token': corpToken } },
+  )
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(`通过链接/标识获取 dentryUuid 失败：${res.status} ${res.statusText} - ${text}`)
+  }
+  const data = (await res.json()) as { dentryUuid?: string }
+  if (!data.dentryUuid) throw new Error('通过链接/标识获取 dentryUuid 失败：响应缺少 dentryUuid')
+  return data.dentryUuid
+}
+
+/**
+ * 根据钉钉文档/钉盘/知识库 URL 或标识（docKey / dentryKey / workspaceKey）解析 dentryUuid。
+ *
+ * 解析策略：
+ * - 若为 URL 且路径含 `/nodes/{id}`，直接本地提取，免一次网络请求；
+ * - 否则调用 `GET /v2.0/doc/documents/queryDentryUuid`；
+ * - 若 URL 含 `spaceId` 与纯数字 `dentryId` 且上述接口失败，兜底走 `resolveDentryUuid`。
+ *
+ * @param urlOrKey 完整 URL 或 docKey / dentryKey / workspaceKey
+ * @returns dentryUuid 字符串
+ */
+export async function resolveDocDentryUuid(urlOrKey: string): Promise<string> {
+  const trimmed = urlOrKey.trim()
+  if (!trimmed) throw new Error('缺少文档链接或标识')
+  let parsedUrl: URL | null = null
+  if (/^https?:\/\//i.test(trimmed)) {
+    parsedUrl = new URL(trimmed)
+    const pathMatch = parsedUrl.pathname.match(/nodes\/([A-Za-z0-9]+)/)
+    if (pathMatch) return pathMatch[1]!
+  }
+
+  const { corpToken, unionId } = await getDingtalkAuth()
+  try {
+    return await resolveDentryUuidByIdOrUrl(trimmed, corpToken, unionId)
+  } catch (err) {
+    if (parsedUrl) {
+      const spaceId = parsedUrl.searchParams.get('spaceId')
+      const dentryId = parsedUrl.searchParams.get('dentryId')
+      if (spaceId && dentryId && /^\d+$/.test(dentryId)) {
+        return resolveDentryUuid(dentryId, spaceId, corpToken, unionId)
+      }
+    }
+    throw err
+  }
+}
+
+/**
  * 根据 dentryId + spaceId 获取 dentryUuid（GET /v2.0/doc/dentries/{dentryId}/queryDentryUuid）。
  * @param dentryId 文档 ID
  * @param spaceId 空间 ID
@@ -183,11 +264,7 @@ export function cleanHtmlTags(md: string): string {
  * @throws 若未登录、导出超时、或导出失败
  */
 export async function exportDocToMarkdown(dentryUuid: string): Promise<string> {
-  const { unionId } = await getDingtalkUserToken()
-  if (!unionId) {
-    throw new Error('缺少 unionId。请重新调 dingtalk_login 工具。')
-  }
-  const { accessToken: corpToken } = await getCorpAccessToken()
+  const { corpToken, unionId } = await getDingtalkAuth()
 
   // 1. 提交导出
   const submitResult = await submitExport(dentryUuid, corpToken, unionId)
@@ -226,11 +303,7 @@ export async function exportDocToMarkdown(dentryUuid: string): Promise<string> {
  * @throws 若未登录、搜索无结果、或导出失败
  */
 export async function exportDocByName(name: string): Promise<string> {
-  const { unionId } = await getDingtalkUserToken()
-  if (!unionId) {
-    throw new Error('缺少 unionId。请重新调 dingtalk_login 工具。')
-  }
-  const { accessToken: corpToken } = await getCorpAccessToken()
+  const { corpToken, unionId } = await getDingtalkAuth()
 
   const results = await searchDentries(name, corpToken, unionId)
   if (results.length === 0) {

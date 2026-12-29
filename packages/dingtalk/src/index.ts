@@ -7,6 +7,8 @@ export {
   queryExportTask,
   downloadDoc,
   resolveDentryUuid,
+  resolveDentryUuidByIdOrUrl,
+  resolveDocDentryUuid,
   resolveDentryId,
 } from './exportDoc'
 export {
@@ -15,6 +17,7 @@ export {
   listDentries,
   getDownloadInfos,
   fetchFile,
+  downloadFileByDentryUuid,
   downloadFileByName,
   type SearchDentry,
   type DriveSpace,

@@ -201,6 +201,27 @@ export async function fetchFile(
 }
 
 /**
+ * 根据 dentryUuid 直接下载钉盘原始文件（dentryUuid → spaceId+dentryId → OSS 下载）。
+ *
+ * 适用于链接或 ID 指向钉盘上传文件（如图片、PDF、Office 文档等）且在线导出不支持时的降级路径。
+ *
+ * @param dentryUuid 文件 dentryUuid
+ * @returns 文件二进制内容（Buffer）
+ */
+export async function downloadFileByDentryUuid(dentryUuid: string): Promise<Buffer> {
+  const { getCorpAccessToken, getDingtalkUserToken } = await import('./config')
+  const { resolveDentryId } = await import('./exportDoc')
+
+  const { unionId } = await getDingtalkUserToken()
+  if (!unionId) throw new Error('缺少 unionId。请重新调 dingtalk_login 工具。')
+  const { accessToken: corpToken } = await getCorpAccessToken()
+
+  const { spaceId, dentryId } = await resolveDentryId(dentryUuid, corpToken, unionId)
+  const downloadInfo = await getDownloadInfos(spaceId, dentryId, corpToken, unionId)
+  return fetchFile(downloadInfo.resourceUrl, downloadInfo.headers)
+}
+
+/**
  * 通过文件名称搜索并下载钉盘原始文件（高层函数）。
  *
  * 内部流程：搜索文件 → 解析 spaceId+dentryId → 获取下载信息 → 下载。
