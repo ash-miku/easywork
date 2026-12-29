@@ -5,6 +5,8 @@ import { getTestplanCasesTool, type GetTestplanCasesDeps } from './getTestplanCa
 import { updateTestcaseStatusTool, type UpdateTestcaseStatusDeps } from './updateTestcaseStatus'
 import { addTestcaseCommentTool, type AddTestcaseCommentDeps } from './addTestcaseComment'
 import { linkTestcaseDefectTool, type LinkTestcaseDefectDeps } from './linkTestcaseDefect'
+import { createTestplanGroupTool, type CreateTestplanGroupDeps } from './createTestplanGroup'
+import { createTestcaseTool, type CreateTestcaseDeps } from './createTestcase'
 import type { TbProject, TbTestcase, TbTestcaseFlowStatus } from '@easywork/teambition'
 
 const PROJECTS: TbProject[] = [
@@ -230,4 +232,87 @@ test('linkTestcaseDefectTool：支持 tbId 短编号解析并透传降级 warnin
   assert.equal(res.taskId, 'task-1728')
   assert.equal(res.linkMethod, 'task_objectlink_fallback')
   assert.match(res.warning ?? '', /tb_add_testcase_comment/)
+})
+
+test('createTestplanGroupTool：默认幂等复用同父级同名分组，不存在时创建', async () => {
+  let createCalls = 0
+  const deps: CreateTestplanGroupDeps = {
+    listUserJoinedProjectIds: async () => ['p-oyuz'],
+    queryProjects: async () => PROJECTS,
+    getTestplanGroups: async () => ({
+      groups: [
+        { id: 'g-root', name: '未分组的用例', ancestorIds: [], isRoot: true },
+        { id: 'g-1', name: '01_采集基准', ancestorIds: [], isRoot: false },
+        { id: 'g-2', name: '空库冷建', ancestorIds: ['g-1'], isRoot: false },
+      ],
+      groupMap: new Map(),
+      pathById: new Map(),
+    }),
+    createTestplanGroup: async (_pid, _tpid, payload) => {
+      createCalls++
+      return {
+        id: 'g-new',
+        name: payload.name,
+        ancestorIds: payload.parentId ? [payload.parentId] : [],
+        isRoot: false,
+      }
+    },
+  }
+
+  const reused = await createTestplanGroupTool(
+    { projectId: 'OYUZ', testplanId: 'tp-1', name: '空库冷建', parentId: 'g-1' },
+    deps,
+  )
+  assert.equal(reused.reused, true)
+  assert.equal(reused.group.id, 'g-2')
+  assert.equal(createCalls, 0)
+
+  const created = await createTestplanGroupTool(
+    { projectId: 'OYUZ', testplanId: 'tp-1', name: '存量刷新', parentId: 'g-1' },
+    deps,
+  )
+  assert.equal(created.reused, false)
+  assert.equal(created.group.id, 'g-new')
+  assert.equal(createCalls, 1)
+})
+
+test('createTestcaseTool：支持 P0~P3 优先级解析与 executorId=me 自动解析', async () => {
+  let seenPayload: unknown
+  const deps: CreateTestcaseDeps = {
+    listUserJoinedProjectIds: async () => ['p-oyuz'],
+    queryProjects: async () => PROJECTS,
+    getUserToken: () => ({ teambition: { userId: 'u-me' } }),
+    createTestcase: async (pid, payload) => {
+      assert.equal(pid, 'p-oyuz')
+      seenPayload = payload
+      return { id: 'tc-created', title: payload.title, testplanId: payload.testplanId }
+    },
+  }
+
+  const res = await createTestcaseTool(
+    {
+      projectId: 'OYUZ',
+      testplanId: 'tp-1',
+      commongroupId: 'g-2',
+      title: '测试标题',
+      priority: 'P1',
+      executorId: 'me',
+      steps: [{ desc: '步骤1', expected: '预期1' }],
+    },
+    deps,
+  )
+  assert.equal(res.id, 'tc-created')
+  assert.deepEqual(seenPayload, {
+    title: '测试标题',
+    testplanId: 'tp-1',
+    commongroupId: 'g-2',
+    priority: 1,
+    executorId: 'u-me',
+    steps: [{ desc: '步骤1', expected: '预期1' }],
+  })
+
+  await assert.rejects(
+    () => createTestcaseTool({ projectId: 'OYUZ', title: '坏优先级', priority: 'P9' }, deps),
+    /priority 非法/,
+  )
 })

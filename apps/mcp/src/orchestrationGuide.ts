@@ -75,5 +75,6 @@ fix 类修复完成 → 'tb_update_defect_reason' 回写根因与修复方案。
 ## 8. 测试计划与执行用例联动
 
 - 定位与查询：'tb_list_testplans' 查项目测试计划 → 'tb_get_testplan_cases' 按 module/statuses/executorId/caseIds 筛选执行用例（大计划默认 includeLinks=false，按需开启并发拉取关联缺陷）。
+- 建分组与补用例：'tb_create_testplan_group' 按需建一级/多级分组（默认幂等复用同名分组）→ 'tb_create_testcase' 传 testplanId 与 commongroupId 创建执行用例（支持 P0~P3 与 executorId="me"）。
 - 失败提缺陷与回写：'tb_create_task' 创建缺陷 → 'tb_add_task_comment' 用 files[].filePath 上传截图/日志附件（默认不传 mentionUserIds 防钉钉私信骚扰） → 'tb_link_testcase_defect' 关联用例与缺陷（若返回 task_objectlink_fallback 降级，建议同步用 'tb_add_testcase_comment' 记录缺陷短号与链接） → 'tb_update_testcase_status' 流转用例状态（可用 list=true 先查状态清单）。
 `

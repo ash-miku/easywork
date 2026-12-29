@@ -107,6 +107,10 @@ export type {
   TestplanGroupsResult,
   LinkTestcaseToTaskParams,
   LinkTestcaseToTaskResult,
+  CreateTestplanGroupPayload,
+  CreateTestcaseStep,
+  CreateTestcasePayload,
+  CreatedTestcase,
 } from './testcaseTypes'
 export {
   TbBusinessError,
@@ -118,5 +122,7 @@ export {
   updateTestcaseFlowStatus,
   addTestcaseComment,
   linkTestcaseToTask,
+  createTestplanGroup,
+  createTestcase,
   type TestcaseRequestFn,
 } from './testcases'

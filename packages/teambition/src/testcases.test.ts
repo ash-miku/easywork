@@ -10,6 +10,8 @@ import {
   updateTestcaseFlowStatus,
   addTestcaseComment,
   linkTestcaseToTask,
+  createTestplanGroup,
+  createTestcase,
 } from './testcases'
 
 test('listTestplans：支持翻页与 includeSuspended 参数，遇业务 code!=200 抛错', async () => {
@@ -308,4 +310,85 @@ test('linkTestcaseToTask：原生成功直接返回；遇 403/00005 自动降级
     /Invalid linkedId/,
   )
   assert.equal(callCount, 1)
+})
+
+test('createTestplanGroup：支持一级与子分组创建及空参数校验', async () => {
+  const res = await createTestplanGroup(
+    'p-1',
+    'tp-1',
+    { name: '空库冷建', parentId: 'g-root' },
+    'op-1',
+    async (path, opts) => {
+      assert.equal(path, '/v3/project/p-1/testplan/tp-1/commongroup/create')
+      assert.equal(opts?.method, 'POST')
+      assert.equal(opts?.operatorId, 'op-1')
+      assert.deepEqual(opts?.body, { name: '空库冷建', parentId: 'g-root' })
+      return {
+        code: 200,
+        result: { id: 'g-child', name: '空库冷建', ancestorIds: ['g-root'], isRoot: false },
+      }
+    },
+  )
+  assert.deepEqual(res, {
+    id: 'g-child',
+    name: '空库冷建',
+    ancestorIds: ['g-root'],
+    isRoot: false,
+  })
+
+  await assert.rejects(() => createTestplanGroup('p-1', 'tp-1', { name: '  ' }), /name 不能为空/)
+})
+
+test('createTestcase：透传 testplanId/commongroupId/steps/priority/executorId 并返回摘要', async () => {
+  const res = await createTestcase(
+    'p-1',
+    {
+      title: 'MySQL 冷建基准',
+      testplanId: 'tp-1',
+      commongroupId: 'g-1',
+      precondition: '已准备源库',
+      steps: [{ desc: '触发采集', expected: '空壳数为 0' }],
+      priority: 0,
+      executorId: 'u-me',
+    },
+    undefined,
+    async (path, opts) => {
+      assert.equal(path, '/v3/project/p-1/testcase/create')
+      assert.equal(opts?.method, 'POST')
+      assert.deepEqual(opts?.body, {
+        title: 'MySQL 冷建基准',
+        testplanId: 'tp-1',
+        commongroupId: 'g-1',
+        precondition: '已准备源库',
+        steps: [{ desc: '触发采集', expected: '空壳数为 0' }],
+        priority: 0,
+        executorId: 'u-me',
+      })
+      return {
+        code: 200,
+        result: {
+          id: 'tc-new',
+          title: 'MySQL 冷建基准',
+          projectId: 'p-1',
+          testplanId: 'tp-1',
+          fromHubTestcaseId: 'hub-new',
+          flowstatusId: 'fs-review',
+          executorId: 'u-me',
+          precondition: '已准备源库',
+        },
+      }
+    },
+  )
+  assert.deepEqual(res, {
+    id: 'tc-new',
+    title: 'MySQL 冷建基准',
+    projectId: 'p-1',
+    testplanId: 'tp-1',
+    commongroupId: 'g-1',
+    fromHubTestcaseId: 'hub-new',
+    flowstatusId: 'fs-review',
+    executorId: 'u-me',
+    precondition: '已准备源库',
+    priority: 0,
+  })
 })

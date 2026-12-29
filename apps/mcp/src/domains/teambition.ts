@@ -1,5 +1,5 @@
 /**
- * teambition 域工具（20 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、创建任务/缺陷、任务标题/备注更新、附件直链（任务富文本/评论区）、评论读/写、状态流转、执行人修改、缺陷原因回写、测试计划与执行用例查询/状态流转/评论/缺陷关联。
+ * teambition 域工具（22 个）：登录、我的项目、成员搜索、任务查询、迭代搜索、TQL 任务列表、创建任务/缺陷、任务标题/备注更新、附件直链（任务富文本/评论区）、评论读/写、状态流转、执行人修改、缺陷原因回写、测试计划与执行用例查询/建分组/建用例/状态流转/评论/缺陷关联。
  * 核心逻辑直接 import 脚本模块（进程内调用，无子进程）。
  * 全部原子工具：显式传参（短编号或 taskId），不依赖任务目录元数据。
  */
@@ -27,6 +27,8 @@ import { getTestplanCasesTool } from '../cli/scripts/getTestplanCases'
 import { updateTestcaseStatusTool } from '../cli/scripts/updateTestcaseStatus'
 import { addTestcaseCommentTool } from '../cli/scripts/addTestcaseComment'
 import { linkTestcaseDefectTool } from '../cli/scripts/linkTestcaseDefect'
+import { createTestplanGroupTool } from '../cli/scripts/createTestplanGroup'
+import { createTestcaseTool } from '../cli/scripts/createTestcase'
 
 const LOGIN_HINT = '若返回鉴权/未登录错误，请调用本工具。'
 
@@ -453,5 +455,63 @@ export function registerTeambitionTools(server: McpServer): void {
       },
     },
     async (args) => call(() => linkTestcaseDefectTool(args)),
+  )
+
+  server.registerTool(
+    'tb_create_testplan_group',
+    {
+      description: `在 Teambition 测试计划下创建用例分组（支持传 parentId 创建多级子分组）。支持传 projectId 或项目短编号前缀（如 OYUZ、LTNQ），默认 reuseExisting=true 在同父级下命中同名分组时直接复用避免重复建组；返回的 group.id 可直接传给 tb_create_testcase 的 commongroupId。${LOGIN_HINT}`,
+      inputSchema: {
+        projectId: z.string().describe('项目 ID 或项目短编号前缀（如 OYUZ、LTNQ）'),
+        testplanId: z.string().describe('测试计划 ID（tb_list_testplans 返回）'),
+        name: z.string().describe('分组名称'),
+        parentId: z.string().optional().describe('父分组 ID（省略时创建一级分组）'),
+        reuseExisting: z
+          .boolean()
+          .optional()
+          .describe('同父级下已存在同名分组时是否直接复用（默认 true）'),
+      },
+    },
+    async (args) => call(() => createTestplanGroupTool(args)),
+  )
+
+  server.registerTool(
+    'tb_create_testcase',
+    {
+      description: `在 Teambition 项目（或指定测试计划）中创建测试用例。传入 testplanId 时直接在对应测试计划下创建执行用例并同步入项目用例库；支持 projectId 短编号前缀、commongroupId（tb_create_testplan_group 返回）、前置条件、结构化测试步骤（desc/expected）、优先级（0~3 或 P0~P3）与执行人（executorId 传 "me" 指派给当前登录用户）。${LOGIN_HINT}`,
+      inputSchema: {
+        projectId: z.string().describe('项目 ID 或项目短编号前缀（如 OYUZ、LTNQ）'),
+        title: z.string().describe('用例标题'),
+        testplanId: z
+          .string()
+          .optional()
+          .describe('目标测试计划 ID（传入时直接在该测试计划下创建执行用例）'),
+        commongroupId: z
+          .string()
+          .optional()
+          .describe('所属分组 ID（tb_create_testplan_group 返回）'),
+        precondition: z.string().optional().describe('前置条件'),
+        steps: z
+          .array(
+            z.object({
+              desc: z.string().describe('操作步骤描述'),
+              expected: z.string().describe('预期结果'),
+            }),
+          )
+          .optional()
+          .describe('结构化测试步骤列表'),
+        priority: z
+          .union([z.number(), z.string()])
+          .optional()
+          .describe('优先级：0/1/2/3 或 P0/P1/P2/P3'),
+        executorId: z
+          .string()
+          .optional()
+          .describe('执行人 userId（传 "me" 自动指派给当前登录用户）'),
+        caseType: z.union([z.string(), z.number()]).optional().describe('用例类型'),
+        tagIds: z.array(z.string()).optional().describe('标签 ID 列表'),
+      },
+    },
+    async (args) => call(() => createTestcaseTool(args)),
   )
 }

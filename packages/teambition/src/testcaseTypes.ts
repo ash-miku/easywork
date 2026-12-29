@@ -153,3 +153,55 @@ export interface LinkTestcaseToTaskResult {
   objectlinkId?: string
   fallbackReason?: string
 }
+
+/** 创建测试计划分组入参。 */
+export interface CreateTestplanGroupPayload {
+  /** 分组名称（必填） */
+  name: string
+  /** 父分组 ID（可选；省略时创建一级分组） */
+  parentId?: string
+}
+
+/** 创建测试用例步骤入参。 */
+export interface CreateTestcaseStep {
+  /** 操作步骤描述 */
+  desc: string
+  /** 预期结果 */
+  expected: string
+}
+
+/** 创建测试用例入参（POST /v3/project/{projectId}/testcase/create）。 */
+export interface CreateTestcasePayload {
+  /** 用例标题（必填） */
+  title: string
+  /** 目标测试计划 ID（可选；传入时直接在该测试计划下创建执行用例并同步到项目用例库） */
+  testplanId?: string
+  /** 所属分组 ID（可选；未传时落入默认「未分组的用例」） */
+  commongroupId?: string
+  /** 前置条件（可选） */
+  precondition?: string
+  /** 测试步骤列表（可选） */
+  steps?: CreateTestcaseStep[]
+  /** 优先级数值（通常 0=P0 / 1=P1 / 2=P2 / 3=P3） */
+  priority?: number
+  /** 执行人 userId（可选） */
+  executorId?: string
+  /** 用例类型（可选） */
+  caseType?: string | number
+  /** 标签 ID 列表（可选） */
+  tagIds?: string[]
+}
+
+/** 创建测试用例返回值。 */
+export interface CreatedTestcase {
+  id: string
+  title: string
+  projectId?: string
+  testplanId?: string
+  commongroupId?: string
+  fromHubTestcaseId?: string
+  flowstatusId?: string
+  executorId?: string
+  precondition?: string
+  priority?: number
+}

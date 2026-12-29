@@ -1,5 +1,8 @@
 import { request, type RequestOptions } from './request'
 import type {
+  CreateTestcasePayload,
+  CreatedTestcase,
+  CreateTestplanGroupPayload,
   LinkTestcaseToTaskParams,
   LinkTestcaseToTaskResult,
   ListTestplansOptions,
@@ -669,5 +672,136 @@ export async function linkTestcaseToTask(
       ...(objectlinkId ? { objectlinkId } : {}),
       fallbackReason,
     }
+  }
+}
+
+/**
+ * 在测试计划下创建用例分组（POST /v3/project/{projectId}/testplan/{testplanId}/commongroup/create）。
+ * 传入 parentId 可创建多级子分组。
+ * @param projectId 项目 ID
+ * @param testplanId 测试计划 ID
+ * @param payload 分组名称与可选父分组 ID
+ * @param operatorId 可选操作人 ID
+ * @param requestFn 可选，请求函数注入（测试用）
+ */
+export async function createTestplanGroup(
+  projectId: string,
+  testplanId: string,
+  payload: CreateTestplanGroupPayload,
+  operatorId?: string,
+  requestFn: TestcaseRequestFn = request,
+): Promise<TbTestcaseGroup> {
+  const pid = String(projectId ?? '').trim()
+  const tpid = String(testplanId ?? '').trim()
+  const name = String(payload?.name ?? '').trim()
+  const parentId = asOptionalString(payload?.parentId)
+  if (!pid) throw new Error('projectId 不能为空')
+  if (!tpid) throw new Error('testplanId 不能为空')
+  if (!name) throw new Error('分组名称 name 不能为空')
+
+  const body: Record<string, unknown> = { name }
+  if (parentId) body.parentId = parentId
+
+  const env = assertTbEnvelope(
+    await requestFn(`/v3/project/${pid}/testplan/${tpid}/commongroup/create`, {
+      method: 'POST',
+      body,
+      operatorId,
+    }),
+    '创建测试计划分组',
+  )
+  const r = (env.result && typeof env.result === 'object' ? env.result : {}) as Record<
+    string,
+    unknown
+  >
+  const id = asOptionalString(r.id ?? r._id ?? r.commongroupId)
+  if (!id) throw new TbBusinessError('创建测试计划分组失败：响应缺少分组 id')
+
+  return {
+    id,
+    name: asOptionalString(r.name) ?? name,
+    ancestorIds: Array.isArray(r.ancestorIds)
+      ? r.ancestorIds.map((x) => String(x)).filter(Boolean)
+      : parentId
+        ? [parentId]
+        : [],
+    ...(typeof r.isRoot === 'boolean' ? { isRoot: r.isRoot } : {}),
+  }
+}
+
+/**
+ * 在项目中创建测试用例（POST /v3/project/{projectId}/testcase/create）。
+ * 传入 testplanId 时直接在对应测试计划下创建执行用例（并同步入项目用例库）。
+ * @param projectId 项目 ID
+ * @param payload 用例字段（title 必填，其余按需传入）
+ * @param operatorId 可选操作人 ID
+ * @param requestFn 可选，请求函数注入（测试用）
+ */
+export async function createTestcase(
+  projectId: string,
+  payload: CreateTestcasePayload,
+  operatorId?: string,
+  requestFn: TestcaseRequestFn = request,
+): Promise<CreatedTestcase> {
+  const pid = String(projectId ?? '').trim()
+  const title = String(payload?.title ?? '').trim()
+  if (!pid) throw new Error('projectId 不能为空')
+  if (!title) throw new Error('用例标题 title 不能为空')
+
+  const body: Record<string, unknown> = { title }
+  const testplanId = asOptionalString(payload.testplanId)
+  const commongroupId = asOptionalString(payload.commongroupId)
+  const executorId = asOptionalString(payload.executorId)
+  if (testplanId) body.testplanId = testplanId
+  if (commongroupId) body.commongroupId = commongroupId
+  if (payload.precondition !== undefined) body.precondition = String(payload.precondition)
+  if (Array.isArray(payload.steps)) {
+    body.steps = payload.steps.map((s) => ({
+      desc: String(s.desc ?? ''),
+      expected: String(s.expected ?? ''),
+    }))
+  }
+  if (typeof payload.priority === 'number' && Number.isFinite(payload.priority)) {
+    body.priority = payload.priority
+  }
+  if (executorId) body.executorId = executorId
+  if (payload.caseType !== undefined) body.caseType = payload.caseType
+  if (Array.isArray(payload.tagIds) && payload.tagIds.length > 0) {
+    body.tagIds = payload.tagIds.map((t) => String(t).trim()).filter(Boolean)
+  }
+
+  const env = assertTbEnvelope(
+    await requestFn(`/v3/project/${pid}/testcase/create`, {
+      method: 'POST',
+      body,
+      operatorId,
+    }),
+    '创建测试用例',
+  )
+  const r = (env.result && typeof env.result === 'object' ? env.result : {}) as Record<
+    string,
+    unknown
+  >
+  const id = asOptionalString(r.id ?? r._id)
+  if (!id) throw new TbBusinessError('创建测试用例失败：响应缺少用例 id')
+
+  const retTestplanId = asOptionalString(r.testplanId) ?? testplanId
+  const retExecutorId = asOptionalString(r.executorId) ?? executorId
+  const fromHubTestcaseId = asOptionalString(r.fromHubTestcaseId)
+  const flowstatusId = asOptionalString(r.flowstatusId ?? r.flowStatusId)
+
+  return {
+    id,
+    title: asOptionalString(r.title) ?? title,
+    projectId: asOptionalString(r.projectId) ?? pid,
+    ...(retTestplanId ? { testplanId: retTestplanId } : {}),
+    ...(commongroupId ? { commongroupId } : {}),
+    ...(fromHubTestcaseId ? { fromHubTestcaseId } : {}),
+    ...(flowstatusId ? { flowstatusId } : {}),
+    ...(retExecutorId ? { executorId: retExecutorId } : {}),
+    ...(r.precondition !== undefined && r.precondition !== null
+      ? { precondition: String(r.precondition) }
+      : {}),
+    ...(typeof payload.priority === 'number' ? { priority: payload.priority } : {}),
   }
 }
